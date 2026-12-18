@@ -8,6 +8,7 @@
  *   4) MazeApp_Step(앞, 왼, 오) → 플러드필이 다음 동작 결정 (동점이면 앞 > 오 > 왼 > 뒤)
  *   5) 회전 (오 -90 / 왼 +90 / 뒤 180) → 한 칸 전진 (옆벽 보고 가운데)
  *      회전은 몸통 가운데 기준: 앞으로 PIVOT_FWD_MM → 제자리 회전 → (뒤로 PIVOT_FWD_MM + 한 칸 전진 = 한 번에)
+ *      앞벽이 있으면 앞으로 가는 거리를 앞 센서 값 - TURN_FRONT_CLEAR_MM 까지로 줄임 (모서리가 벽 긁지 않게)
  * 최단주행: 벽을 안 읽고, 이어진 직진 칸을 한 번에 빠르게 달림
  */
 #include "maze_run.h"
@@ -77,36 +78,61 @@ static int align_front(int front_mm)
     return wait_motion();
 }
 
-// 몸통 가운데 기준 회전의 앞 두 단계: 몸통 가운데까지 앞으로 → 제자리 회전
-// (세 번째 단계 "뒤로 PIVOT_FWD_MM" 은 부르는 쪽에서 처리: 미로에서는 다음 전진에 합침)
-static int turn_body_start(float deg)
+// 회전 전에 앞으로 갈 거리 (mm). 기본 PIVOT_FWD_MM (몸통 가운데까지)
+// 앞벽이 있으면 앞 센서 값을 보고 줄임: 돌 때 앞 모서리가 앞벽을 긁지 않게 TURN_FRONT_CLEAR_MM 남김
+static int turn_fwd_mm(float *fwd)
+{
+    int mm[3], r;
+    *fwd = PIVOT_FWD_MM;
+    if ((r = read_sonar(mm, 1)) != OK) return r;                // 멈춘 뒤 새 값으로
+    int f = mm[SONAR_F];
+    if (f > 0 && f < WALL_MM) {                                 // 앞벽 있음 → 줄임
+        float x = (float)f - TURN_FRONT_CLEAR_MM;
+        if (x < 0) x = 0;
+        if (x < *fwd) *fwd = x;
+    }
+    printf("turn: F %d mm -> fwd %d mm\r\n", f, (int)*fwd);
+    return OK;
+}
+// 몸통 가운데 기준 회전의 앞 두 단계: 앞으로 (보통 PIVOT_FWD_MM) → 제자리 회전
+// 실제로 간 거리를 *fwd 에 돌려줌 (앞벽 때문에 줄었을 수 있음)
+static int turn_body_start(float deg, float *fwd)
 {
     int r;
-    Motion_Forward(PIVOT_FWD_MM, V_ALIGN, 0);
-    if ((r = wait_motion()) != OK) return r;
+    if ((r = turn_fwd_mm(fwd)) != OK) return r;
+    if (*fwd > 1.0f) {
+        Motion_Forward(*fwd, V_ALIGN, 0);
+        if ((r = wait_motion()) != OK) return r;
+    }
     Motion_Turn(deg, V_TURN);
     if ((r = wait_motion()) != OK) return r;
     return pause_ms(80);
 }
 
-// 몸통 가운데를 중심으로 deg 만큼 회전 (+ 왼쪽). 끝나면 몸통 가운데는 처음 자리
+// 몸통 가운데를 중심으로 deg 만큼 회전 (+ 왼쪽). 끝나면 바퀴축은 처음 자리 (CAL TURN 용)
 static int turn_body(float deg)
 {
-    int r = turn_body_start(deg);
+    float fwd;
+    int r = turn_body_start(deg, &fwd);
     if (r != OK) return r;
-    Motion_Forward(-PIVOT_FWD_MM, V_ALIGN, 0);
-    return wait_motion();
+    if (fwd > 1.0f) { Motion_Forward(-fwd, V_ALIGN, 0); return wait_motion(); }
+    return OK;
 }
 
 // 동작 실행: (몸통 가운데 기준) 회전 → cells 칸 전진
+// 다음 전진 거리 = 몸통 가운데가 다음 칸 가운데에 오도록
+//   90°: 몸통 가운데가 새 방향으로 PIVOT_FWD_MM 앞에 있음 → cells 칸 - PIVOT_FWD_MM
+//        (앞으로 덜 간 만큼은 옆으로 비껴 있음 → 옆벽 따라가며 맞춤)
+//   180°: 덜 간 만큼 뒤에 있음 → cells 칸 - (2·PIVOT_FWD_MM - fwd)
 static int do_move(MazeRel a, int cells, float v)
 {
     int r;
     float dist = cells * CELL_MM;
     if (a != REL_FRONT) {
         float deg = (a == REL_RIGHT) ? -90.0f : (a == REL_LEFT) ? 90.0f : 180.0f;
-        if ((r = turn_body_start(deg)) != OK) return r;
-        dist -= PIVOT_FWD_MM;            // "뒤로 PIVOT_FWD_MM → 앞으로 cells 칸" 을 한 번에
+        float fwd;
+        if ((r = turn_body_start(deg, &fwd)) != OK) return r;
+        dist -= (a == REL_BACK) ? (2.0f * PIVOT_FWD_MM - fwd) : PIVOT_FWD_MM;
     }
     Motion_Forward(dist, v, 1);
     return wait_motion();
