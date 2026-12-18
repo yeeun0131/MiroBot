@@ -37,9 +37,82 @@ int __io_putchar(int ch)
 {
     uint8_t c = (uint8_t)ch;
     HAL_UART_Transmit(&huart2, &c, 1, 10);
+    FlashLog_Put(c);
     return ch;
 }
 #endif
+
+/* ---------- 플래시 로그: 섹터 5~7 (링커에서 코드는 앞 128 KB 로 막아 둠) ---------- */
+#define FLOG_START 0x08020000u
+#define FLOG_END   0x08080000u
+static uint32_t flog_wp;                 // 다음에 쓸 주소 (0 = 아직 안 찾음)
+static uint32_t flog_word;               // 4글자 모아서 한 워드로 씀
+static uint8_t  flog_n, flog_on, flog_full;
+
+static void flog_find(void)              // 처음 쓰기 전에 빈 자리(0xFFFFFFFF) 찾기
+{
+    if (flog_wp) return;
+    uint32_t a = FLOG_START;
+    while (a < FLOG_END && *(volatile uint32_t *)a != 0xFFFFFFFFu) a += 4;
+    flog_wp = a;
+    flog_full = (a >= FLOG_END);
+}
+static void flog_flush(void)             // 모은 글자를 한 워드로 (모자란 칸은 '\0', 덤프할 때 건너뜀)
+{
+    if (!flog_n) return;
+    if (flog_wp >= FLOG_END) flog_full = 1;
+    else {
+        HAL_FLASH_Unlock();
+        __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_EOP | FLASH_FLAG_OPERR | FLASH_FLAG_WRPERR |
+                               FLASH_FLAG_PGAERR | FLASH_FLAG_PGPERR | FLASH_FLAG_PGSERR);
+        HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, flog_wp, flog_word);   // 약 16 µs
+        HAL_FLASH_Lock();
+        flog_wp += 4;
+    }
+    flog_word = 0; flog_n = 0;
+}
+void FlashLog_Put(uint8_t c)
+{
+    if (!flog_on || flog_full) return;
+    flog_word |= (uint32_t)c << (8 * flog_n);
+    if (++flog_n == 4) flog_flush();
+}
+void FlashLog_Start(void) { flog_find(); flog_word = 0; flog_n = 0; flog_on = 1; }
+void FlashLog_Stop(void)
+{
+    flog_flush(); flog_on = 0;
+    if (flog_full) printf("#LOG FULL\r\n");
+}
+uint8_t  FlashLog_Full(void) { flog_find(); return flog_full; }
+uint32_t FlashLog_Used(void) { flog_find(); return flog_wp - FLOG_START; }
+uint32_t FlashLog_Size(void) { return FLOG_END - FLOG_START; }
+void FlashLog_Dump(void)
+{
+    flog_find(); flog_on = 0;
+    for (uint32_t a = FLOG_START; a < flog_wp; a++) {
+        uint8_t c = *(volatile uint8_t *)a;
+        if (c) HAL_UART_Transmit(&huart2, &c, 1, 10);
+    }
+    printf("#DUMP END %lu bytes\r\n", (unsigned long)(flog_wp - FLOG_START));
+}
+void FlashLog_Erase(void)                // 섹터 5(128K)+6+7 → 약 3~6초. 모터 꺼진 상태에서만 부를 것
+{
+    Motor_Off();
+    FLASH_EraseInitTypeDef e = { 0 };
+    uint32_t err = 0;
+    e.TypeErase = FLASH_TYPEERASE_SECTORS;
+    e.Sector = FLASH_SECTOR_5;
+    e.NbSectors = 3;
+    e.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+    flog_on = 0;
+    HAL_FLASH_Unlock();
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_EOP | FLASH_FLAG_OPERR | FLASH_FLAG_WRPERR |
+                           FLASH_FLAG_PGAERR | FLASH_FLAG_PGPERR | FLASH_FLAG_PGSERR);
+    HAL_FLASHEx_Erase(&e, &err);
+    HAL_FLASH_Lock();
+    flog_wp = 0; flog_full = 0;
+    flog_find();
+}
 
 /* ---------- 버튼: 1 ms마다 핀을 읽어서 짧게/길게 판정 ---------- */
 #define BTN_SHORT_MIN_MS 30

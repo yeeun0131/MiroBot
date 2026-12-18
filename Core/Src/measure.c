@@ -13,6 +13,11 @@
  *   REPEAT TURN   오른쪽 90° x12 = 3바퀴 (바닥). 끝난 방향 오차 / 12 = 한 번 오차
  *   SONAR LOG     20초 동안 초음파 필터 전/후 값 (벽을 자로 잰 거리에 두고)
  *   TICKS/REV     바퀴를 손으로 10바퀴 → 한 바퀴 틱, 기어비, 실제 바퀴 지름
+ *   LOG DUMP      내부 플래시에 저장된 측정 결과 전부 다시 보내기 (USB 연결하고 capture.py 켜고)
+ *   LOG CLEAR     저장된 결과 지우기 (길게 = 지움, 3~6초)
+ *
+ * 플래시 저장: 측정마다 나가는 글자를 그대로 내부 플래시(384 KB)에도 이어서 씀 → 전원 꺼져도 남음.
+ *   배터리로 측정 → 나중에 USB 꽂고 LOG DUMP. 가득 차면 "LOG FULL" (UART 로는 계속 나감)
  *
  * 출력: "#BEGIN 이름" / "#key=value" / CSV 머리줄 / 값들 / "#END"
  * printf 가 실수를 못 찍어서 (nano.specs) 실수는 x10 정수로 보냄 (열 이름 끝 _x10)
@@ -29,7 +34,7 @@
 static const char *items[] = {
     "INFO", "LOOP TIME", "DEADBAND", "DUTY SWEEP", "PWM 5k/20k", "STEP RESP",
     "TRACK FF+PD", "TRACK PD", "TRACK FF", "TRACK P",
-    "REPEAT CELL", "REPEAT TURN", "SONAR LOG", "TICKS/REV", "EXIT",
+    "REPEAT CELL", "REPEAT TURN", "SONAR LOG", "TICKS/REV", "LOG DUMP", "LOG CLEAR", "EXIT",
 };
 #define N_ITEMS (int)(sizeof items / sizeof items[0])
 
@@ -93,6 +98,7 @@ static void m_info(void)
     printf("kff_x100,%d\r\nkp_x100,%d\r\nkd_x100,%d\r\nduty_min,%d\r\nduty_max,%d\r\n",
            (int)(KFF_V * 100), (int)(KP_POS * 100), (int)(KD_POS * 100), DUTY_MIN, DUTY_MAX);
     printf("measure_buf_bytes,%d\r\n", (int)sizeof buf);
+    printf("flash_log_used_bytes,%lu\r\nflash_log_size_bytes,%lu\r\n", (unsigned long)FlashLog_Used(), (unsigned long)FlashLog_Size());
     end();
     Lcd_Line(0, "cell %d tick", (int)(CELL_MM * ENC_COUNTS_PER_MM + 0.5f));
     Lcd_Line(1, "90deg %d tick", (int)(arc90 * ENC_COUNTS_PER_MM + 0.5f));
@@ -393,6 +399,34 @@ static void m_ticks_rev(void)
     Lcd_Line(1, "rev %ld gear %ld", (long)(c / 10), (long)(c / 10 / 28));
 }
 
+/* ---------------- 플래시 로그 ---------------- */
+static void m_log_dump(void)
+{
+    Lcd_Clear();
+    Lcd_Line(0, "LOG DUMP");
+    Lcd_Line(1, "%luKB sending", (unsigned long)(FlashLog_Used() / 1024));
+    printf("\r\n== LOG DUMP ==\r\n");
+    FlashLog_Dump();
+    Lcd_Line(1, "done. press B1");
+    wait_press();
+}
+static void m_log_clear(void)
+{
+    Lcd_Clear();
+    Lcd_Line(0, "CLEAR %luKB?", (unsigned long)(FlashLog_Used() / 1024));
+    Lcd_Line(1, "long=yes short=no");
+    Button_Clear();
+    BtnEvent e;
+    while ((e = Button_Get()) == BTN_NONE) {}
+    if (e != BTN_LONG) return;
+    Motion_Abort(); Motor_Off();
+    Lcd_Line(1, "ERASING...");
+    FlashLog_Erase();
+    printf("#LOG CLEARED\r\n");
+    Lcd_Line(1, "cleared. B1");
+    wait_press();
+}
+
 /* ---------------- 메뉴 ---------------- */
 void Measure_Menu(void)
 {
@@ -407,8 +441,12 @@ void Measure_Menu(void)
         if (e == BTN_SHORT) { s = (s + 1) % N_ITEMS; continue; }
         if (s == N_ITEMS - 1) return;                   // EXIT
 
+        if (s == 14) { m_log_dump(); continue; }
+        if (s == 15) { m_log_clear(); continue; }
+
         Lcd_Clear();
         Lcd_Line(0, "%s", items[s]);
+        FlashLog_Start();                               // 이번 측정 글자를 플래시에도 저장
         printf("\r\n== MEASURE %s ==\r\n", items[s]);
         Button_Clear();
         switch (s) {
@@ -428,6 +466,8 @@ void Measure_Menu(void)
         case 13: m_ticks_rev();   break;
         }
         Motion_Abort(); Motor_Off(); Motion_SetProbe(0); Motion_ResetGains(); Motion_Init();
+        FlashLog_Stop();
+        if (FlashLog_Full()) Lcd_Line(0, "LOG FULL");
         printf("(done) press B1\r\n");
         wait_press();
     }
