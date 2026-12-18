@@ -14,11 +14,12 @@
 #include "motion.h"
 #include "maze_app.h"
 #include "robot_cfg.h"
+#include "measure.h"
 #include <stdio.h>
 
 static const char *menu[] = {
     "RUN MAZE", "SENSOR VIEW", "CAL PUSH 25cm", "CAL TURN 4x90",
-    "CAL 1 CELL", "MAZE BY HAND", "MOTOR TEST",
+    "CAL 1 CELL", "MAZE BY HAND", "MOTOR TEST", "MEASURE",
 };
 #define N_MENU (int)(sizeof menu / sizeof menu[0])
 static int sel;
@@ -363,6 +364,7 @@ void MazeRun_Loop(void)
     case 4: cal_cell();     break;
     case 5: maze_by_hand(); break;
     case 6: motor_test();   break;
+    case 7: Measure_Menu(); break;          // 측정 모드 (dev)
     }
     Motor_Off();
     Button_Clear();

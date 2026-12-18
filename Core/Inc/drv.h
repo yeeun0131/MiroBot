@@ -43,5 +43,16 @@ void     Sonar_Tick(void);                    // 1 ms 틱에서 호출 (차례�
 void     Sonar_EchoIsr(uint16_t pin);         // EXTI 콜백에서 호출
 int      Sonar_Mm(uint8_t i);                 // 마지막 거리 mm, -1 = 응답 없음(멀다)
 uint32_t Sonar_Seq(uint8_t i);                // 새 값이 들어올 때마다 +1
+int      Sonar_RawMm(uint8_t i);              // 중앙값 필터 전 마지막 값 (측정 모드용, -1 = 응답 없음)
+
+/* ---------- 측정 모드용 (dev) ---------- */
+// 실행 시간 통계. DWT 사이클 카운터 = CPU 클럭(100 MHz) → 1 사이클 10 ns. hist = 1 µs(100 사이클) 칸, 마지막 칸 = 그 이상
+typedef struct { uint32_t n, max_cyc; uint64_t sum_cyc; uint32_t hist[64]; } LoopStats;
+uint32_t Board_Cycles(void);                  // 지금 DWT->CYCCNT
+void     Stat_Add(LoopStats *st, uint32_t cyc);
+void     Board_IsrStats(LoopStats *out);      // 1 ms 틱 콜백 전체 실행 시간
+void     Board_IsrStatsReset(void);
+void     Motor_SetPwmKhz(int khz);            // 모터 PWM 주파수 (5, 10, 20, 25 kHz). 기본 5
+int      Motor_PwmKhz(void);
 
 #endif /* DRV_H_ */

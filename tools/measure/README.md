@@ -1,0 +1,62 @@
+# 측정 모드 (dev 브랜치)
+
+로봇이 잘 도는 펌웨어(main)는 그대로 두고, **dev 브랜치**에 포트폴리오용 측정 기능을 넣었다.
+로봇 메뉴 `MEASURE` → 측정 실행 → UART 로 CSV 가 나옴 → PC 에서 저장·그래프.
+
+## 준비 (PC, 한 번)
+```powershell
+pip install -r tools/measure/requirements.txt
+```
+ST-LINK 가상 COM 포트 번호는 장치 관리자 → 포트(COM & LPT) → `STMicroelectronics STLink Virtual COM Port (COMx)`.
+(Tera Term 같은 다른 프로그램이 그 포트를 열고 있으면 안 됨)
+
+## 순서
+1. dev 펌웨어를 보드에 올림
+2. PC 에서 받기 시작
+   ```powershell
+   cd tools/measure
+   python capture.py COM5 data --tag 8.1V
+   ```
+3. 로봇: 메뉴 짧게 눌러 `MEASURE` → 길게 → 측정 고르기(짧게) → 실행(길게). 끝나면 버튼 한 번 = 측정 메뉴로
+4. 블록마다 `data/<이름>_<날짜시간>_<tag>.csv` 로 저장됨
+5. 그래프·표
+   ```powershell
+   python plot.py data/*.csv --out plots
+   ```
+   → `plots/*.png` 와 `plots/summary.md` (포트폴리오에 바로 붙일 표)
+
+## 측정 메뉴
+| 메뉴 | 놓는 곳 | 하는 일 | 결과 |
+|---|---|---|---|
+| INFO | 아무 데 | 이론값 출력 | 칸당 틱, 90° 틱, 제어 주기, 초음파 갱신 간격, 게인 |
+| LOOP TIME | 바퀴 띄움 또는 바닥 (±1칸) | 5초 정지 + 1칸 앞뒤 2번 동안 실행 시간 | 1 ms 인터럽트 / 제어 계산 평균·최대 µs, CPU 부하 %, 히스토그램 |
+| DEADBAND | **바퀴 띄움** | duty 를 5 ms마다 1씩 올려 처음 도는 값, 내려서 멈추는 값. 왼/오 × 앞/뒤 × 5번 | 정지마찰·운동마찰 duty (평균 ± σ) vs DUTY_MIN 300 |
+| DUTY SWEEP | **바퀴 띄움** | duty 0→950, 0→-950 (25씩, 0.5초) | duty → 속도 곡선, 기울기 = KFF 근거, 절편 = 출발 duty |
+| PWM 5k/20k | - | 모터 PWM 5 kHz ↔ 20 kHz (다시 켜면 5 kHz) | SWEEP·DEADBAND 를 두 주파수로 → 5 kHz 로 바꾼 근거 |
+| STEP RESP | **바퀴 띄움** | duty 400/600/800 계단, 1 ms 기록 | 정상 속도, 지연, 시정수 τ |
+| TRACK FF+PD / PD / FF / P | **바닥, 앞 1칸** | 한 칸 전진 (옆벽 보정 끔), 2 ms마다 목표/실제 위치·속도·duty | 추종 그래프, RMS·최대·끝 오차, 제어 방식 비교 |
+| REPEAT CELL | 바닥, 앞뒤 1칸 | 1칸 앞 → 1칸 뒤 x10 | 칸당 틱 평균 ± σ, 왼/오 차이 (+ 자로 잰 끝 위치) |
+| REPEAT TURN | 바닥 | 오른쪽 90° x12 (= 3바퀴) | 90° 틱 평균 ± σ (+ 손으로 잰 끝 방향 오차 ÷ 12) |
+| SONAR LOG | 자로 잰 거리에 벽 | 20초 동안 필터 전/후 | 평균·σ·무응답, raw vs 중앙값 그래프. `--tag 150mm` 처럼 실제 거리 |
+| TICKS/REV | 손으로 | 바퀴를 손으로 정확히 10바퀴 | 한 바퀴 틱, 기어비, 실제 바퀴 지름 |
+
+실행 중 아무 버튼 = 멈춤.
+
+## 측정 기록표 (결과와 같이 적어 두기)
+| 날짜 | 측정 | 배터리 전압 | 바닥 | PWM | 파일 | 손으로 잰 값 | 메모 |
+|---|---|---|---|---|---|---|---|
+| | REPEAT CELL | | | 5 kHz | | 끝 위치 오차 mm | |
+| | REPEAT TURN | | | 5 kHz | | 끝 방향 오차 ° | |
+| | SONAR LOG | | | - | | 실제 거리 mm | |
+
+## 이론값 계산
+- 칸당 틱 = 250 mm × ENC_COUNTS_PER_MM (18.80) ≈ 4700
+- 90° 틱 = π × TRACK_MM(134) / 4 × 18.80 ≈ 1978
+- 데이터시트 값 = 7 펄스 × 4체배 × 기어비 / (π × 45 mm). TICKS/REV 로 기어비를 재면 "기어비 vs 실제 바퀴 지름" 으로 이론-실측 차이를 나눠 설명할 수 있음
+
+## 펌웨어에서 바뀐 것 (main 동작은 그대로)
+- `measure.c/.h` 새로 (측정 메뉴), `maze_run.c` 메뉴에 MEASURE 한 줄
+- `drv_board.c` : DWT 사이클 카운터 켜고 1 ms 콜백 실행 시간 통계
+- `motion.c` : 제어 계산 시간 통계, 게인을 실행 중 바꿀 수 있게 (기본값 = robot_cfg.h), 제어 주기마다 값 기록 훅
+- `drv_motor.c` : PWM 주파수 바꾸기 함수, `drv_sonar.c` : 필터 전 값 읽기
+- RAM 48 KB 기록 버퍼 (128 KB 중)

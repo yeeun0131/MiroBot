@@ -13,3 +13,5 @@ Release/
 *.bak
 _backup_before_maze_run/
 .metadata/
+
+__pycache__/

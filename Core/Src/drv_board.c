@@ -7,6 +7,7 @@
 #include "hw_test.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
 
 extern I2C_HandleTypeDef  hi2c1;
 extern TIM_HandleTypeDef  htim1, htim2, htim3, htim4, htim5;
@@ -15,6 +16,20 @@ extern UART_HandleTypeDef huart2;
 static volatile uint32_t ms_tick;
 static void (*volatile ctrl_hook)(void);
 static uint8_t lcd_ok;
+
+/* ---------- 실행 시간 통계 (측정 모드) ---------- */
+static LoopStats isr_st;
+
+void Stat_Add(LoopStats *st, uint32_t cyc)
+{
+    uint32_t b = cyc / 100u;                  // 1 µs 칸
+    st->n++; st->sum_cyc += cyc;
+    if (cyc > st->max_cyc) st->max_cyc = cyc;
+    st->hist[b < 63u ? b : 63u]++;
+}
+uint32_t Board_Cycles(void) { return DWT->CYCCNT; }
+void Board_IsrStats(LoopStats *out) { __disable_irq(); *out = isr_st; __enable_irq(); }
+void Board_IsrStatsReset(void)      { __disable_irq(); memset(&isr_st, 0, sizeof isr_st); __enable_irq(); }
 
 /* ---------- printf → UART2 (ST-LINK 가상 COM, 115200) ---------- */
 #if !HW_TEST_OLD                 // 처음 부품 테스트(hw_test_old.c)는 같은 함수를 자기가 가짐
@@ -58,12 +73,14 @@ void Button_Clear(void) { btn_event = BTN_NONE; }
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance != TIM2) return;      // TIM2 = 1 ms
+    uint32_t c0 = DWT->CYCCNT;                // 실행 시간 재기 (측정 모드)
     ms_tick++;
     Encoder_Tick();
     Sonar_Tick();
     button_tick();
     if (ctrl_hook) ctrl_hook();               // motion 제어
     if (ms_tick % (lcd_ok ? 500u : 100u) == 0) HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);  // 살아있음 표시
+    Stat_Add(&isr_st, DWT->CYCCNT - c0);
 }
 
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
@@ -108,9 +125,11 @@ static void lcd_find(void)
 
 void Board_Init(void)
 {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;   // DWT 사이클 카운터 켜기 (실행 시간 측정)
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     HAL_TIM_Base_Start(&htim5);                       // 1 us 카운터 (초음파)
-    __HAL_TIM_SET_PRESCALER(&htim3, 19);              // PWM 20 kHz → 5 kHz (L298N은 느려서 높은 주파수에서 힘이 빠짐)
-    HAL_TIM_GenerateEvent(&htim3, TIM_EVENTSOURCE_UPDATE);   // 새 분주비 바로 적용
+    Motor_SetPwmKhz(5);                               // PWM 20 kHz → 5 kHz (L298N은 느려서 높은 주파수에서 힘이 빠짐)
     HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_3);         // ENA
     HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4);         // ENB
     HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);   // 왼 엔코더
