@@ -11,8 +11,6 @@ STM32 Nucleo-F411RE 기반 미로 탐색 로봇 펌웨어.
 | `자료/미로봇 배선.pdf` | 배선도 |
 | `자료/3D 디자인 뷰어.html` | 3D 디자인 뷰어 (다운로드 후 더블클릭, 인터넷 필요) |
 | `자료/mirobot_maze_simulation.html` | 미로찾기 시뮬레이션 (다운로드 후 더블클릭) |
-| `docs/maze_simulation.html` | 미로찾기 시뮬레이션 (데모 미로 ①~⑤) |
-| `docs/demo_mazes.md` | 시연용 미로 5개 벽 배치와 볼 곳 |
 
 HTML 파일은 GitHub에서 누르면 코드로 보인다 → **Download raw file** 로 받아서 브라우저로 연다.
 
