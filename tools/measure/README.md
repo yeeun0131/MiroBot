@@ -46,7 +46,8 @@ ST-LINK 가상 COM 포트 번호는 장치 관리자 → 포트(COM & LPT) → `
     + 주행 전체 `#isr_avg_ns #isr_max_ns #ctrl_avg_ns #ctrl_max_ns` (실행 시간), `#err_max_mm_x10 #err_rms_mm_x10` (바퀴 위치 오차)
 - `maze_map` — 끝났을 때 로봇이 알아낸 벽 지도. 칸마다 `x,y,wall_n/e/s/w,known_n/e/s/w,visited`
 - `maze_trace` — 50 ms 마다 `t_ms,step,err_l_x10,err_r_x10,duty_l,duty_r` (약 200초까지, 넘으면 `#truncated=1`)
-- 한 번 주행에 약 10~70 KB (주행 시간에 따라). plot.py 그래프는 아직 없음 (CSV 로는 저장됨)
+- 한 번 주행에 약 10~70 KB (주행 시간에 따라)
+- plot.py: 세 블록을 `#ms` 로 짝지어 주행마다 `maze_N_map.png` (찾은 벽 + 탐색/복귀/최단 경로, o = 회전), `maze_N_trace.png` (오차/duty), summary.md 에 요약표·회전표
 ## 측정 메뉴
 | 메뉴 | 놓는 곳 | 하는 일 | 결과 |
 |---|---|---|---|

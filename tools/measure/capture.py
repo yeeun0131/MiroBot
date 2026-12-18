@@ -46,6 +46,10 @@ def main():
                 stamp = datetime.datetime.now().strftime("%m%d_%H%M%S")
                 tag = f"_{a.tag}" if a.tag else ""
                 path = out / f"{name}_{stamp}{tag}.csv"
+                n = 2
+                while path.exists():              # LOG DUMP 은 같은 초에 여러 블록이 나옴 → 덮어쓰지 않게
+                    path = out / f"{name}_{stamp}{tag}_{n}.csv"
+                    n += 1
                 f = open(path, "w", encoding="utf-8", newline="\n")
                 lines = 0
                 print(f"--> recording {path}")

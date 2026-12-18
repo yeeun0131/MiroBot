@@ -23,7 +23,7 @@ except ImportError:
 
 KINDS = ["loop_hist", "loop", "info", "deadband", "sweep", "step",
          "track_ffpd", "track_pd", "track_ff", "track_p",
-         "repeat_cell", "repeat_turn", "sonar", "ticks_rev"]
+         "repeat_cell", "repeat_turn", "sonar", "ticks_rev", "maze_run", "maze_map", "maze_trace"]
 TRACK_LABEL = {"track_ffpd": "FF + PD", "track_pd": "PD only", "track_ff": "FF only", "track_p": "P only"}
 
 summary = []          # summary.md 에 쓸 줄
@@ -312,6 +312,94 @@ def do_ticks_rev(files, out):
        f"- 실제(유효) 바퀴 지름 = 한 바퀴 카운트 / (cnt/mm) / π: **{v['effective_wheel_diameter_mm_x10']/10:.1f} mm** (부품 45 mm)", "")
 
 
+# ---------------------------------------------------------------- RUN MAZE
+PHASE_COL = {"explore": "tab:blue", "return": "tab:green", "fast": "tab:red"}
+
+
+def do_maze(groups, out):
+    """maze_run / maze_map / maze_trace 를 #ms (주행 시작 시각) 로 짝지어 주행마다 그림 + 표"""
+    runs = {}
+    for kind in ["maze_run", "maze_map", "maze_trace"]:
+        for f in groups.get(kind, []):
+            meta, c = read(f)
+            runs.setdefault(meta.get("ms", f), {})[kind] = (meta, c, f)
+    md("## RUN MAZE 주행", "",
+       "| 주행 | 결과 | 전체 s | 탐색+복귀 s | 탐색/복귀/최단 칸 | 회전 | 에러 | 위치 오차 max/RMS mm | ISR 평균/최대 µs | 제어 평균/최대 µs |",
+       "|---|---|---|---|---|---|---|---|---|---|")
+    for i, (key, r) in enumerate(sorted(runs.items(), key=lambda kv: float(kv[0]) if str(kv[0]).isdigit() else 0)):
+        name = f"maze_{i + 1}"
+        if "maze_run" in r:
+            m, c, f = r["maze_run"]
+            g = lambda k, d=0: float(m.get(k, d))
+            md(f"| {name} | {m.get('result')} | {g('total_ms')/1000:.1f} | {g('explore_return_ms')/1000:.1f} | "
+               f"{m.get('explore_cells')}/{m.get('return_cells')}/{m.get('fast_cells')} | {m.get('turns')} | {m.get('motion_errors')} | "
+               f"{g('err_max_mm_x10')/10:.1f} / {g('err_rms_mm_x10')/10:.2f} | {g('isr_avg_ns')/1000:.1f} / {g('isr_max_ns')/1000:.1f} | "
+               f"{g('ctrl_avg_ns')/1000:.1f} / {g('ctrl_max_ns')/1000:.1f} |")
+        # ---- 지도 + 경로
+        fig, ax = plt.subplots(figsize=(6, 6))
+        W = H = 4
+        if "maze_map" in r:
+            mm_, cm, _ = r["maze_map"]
+            W = int(cm["x"].max()) + 1; H = int(cm["y"].max()) + 1
+            for j in range(len(cm["x"])):
+                x, y = cm["x"][j], cm["y"][j]
+                if cm["visited"][j]:
+                    ax.add_patch(plt.Rectangle((x, y), 1, 1, color="0.92", zorder=0))
+                for d, (x0, y0, x1, y1) in {"n": (x, y + 1, x + 1, y + 1), "e": (x + 1, y, x + 1, y + 1),
+                                             "s": (x, y, x + 1, y), "w": (x, y, x, y + 1)}.items():
+                    if cm[f"wall_{d}"][j]:
+                        ax.plot([x0, x1], [y0, y1], "k-", lw=4, solid_capstyle="round")
+                    elif not cm[f"known_{d}"][j]:
+                        ax.plot([x0, x1], [y0, y1], ":", color="0.7", lw=1)
+            gx, gy = int(mm_.get("goal_x", 2)), int(mm_.get("goal_y", 2))
+            ax.add_patch(plt.Rectangle((gx, gy), 1, 1, color="gold", alpha=0.4, zorder=0))
+        if "maze_run" in r:
+            m, c, f = r["maze_run"]
+            ph = c["phase"]
+            for p in PHASE_COL:
+                sel = np.nonzero(ph == p)[0]
+                for n, j in enumerate(sel):
+                    off = {"explore": -0.12, "return": 0.0, "fast": 0.12}[p]
+                    xs = [c["x"][j] + 0.5 + off, c["to_x"][j] + 0.5 + off]
+                    ys = [c["y"][j] + 0.5 + off, c["to_y"][j] + 0.5 + off]
+                    ax.annotate("", xy=(xs[1], ys[1]), xytext=(xs[0], ys[0]),
+                                arrowprops=dict(arrowstyle="->", color=PHASE_COL[p], lw=1.8))
+                    if n == 0:
+                        ax.plot([], [], color=PHASE_COL[p], label=p)
+                turns = sel[c["turn_deg"][sel] != 0] if len(sel) else sel
+                ax.plot(c["x"][turns] + 0.5, c["y"][turns] + 0.5, "o", ms=5, mfc="none", color=PHASE_COL[p])
+        ax.set_xlim(-0.1, W + 0.1); ax.set_ylim(-0.1, H + 0.1); ax.set_aspect("equal")
+        ax.set_xticks(np.arange(W) + 0.5, range(W)); ax.set_yticks(np.arange(H) + 0.5, range(H))
+        ax.legend(loc="upper left", bbox_to_anchor=(1, 1), fontsize=8)
+        ax.set_title(f"{name}: walls found + path (o = turn)")
+        save(fig, out, f"{name}_map")
+        # ---- 회전 기록 표
+        if "maze_run" in r:
+            m, c, f = r["maze_run"]
+            k = cpm(m); track = float(m.get("track_mm_x10", 1340)) / 10
+            t = np.nonzero(c["turn_deg"] != 0)[0]
+            if len(t):
+                md("", f"**{name} 회전** (이론 90° = {math.pi*track/4*k:.0f} 틱)", "",
+                   "| step | 단계 | 칸 | 각도 | 앞 F mm | 회전 전 전진 mm | 왼 틱 | 오른 틱 |", "|---|---|---|---|---|---|---|---|")
+                for j in t:
+                    md(f"| {int(c['step'][j])} | {c['phase'][j]} | ({int(c['x'][j])},{int(c['y'][j])}) | {int(c['turn_deg'][j])} | "
+                       f"{int(c['f_mm'][j])} | {int(c['turn_fwd_mm'][j])} | {int(c['turn_enc_l'][j])} | {int(c['turn_enc_r'][j])} |")
+        # ---- 제어 기록
+        if "maze_trace" in r:
+            mt, ct, _ = r["maze_trace"]
+            if len(ct.get("t_ms", [])):
+                fig, ax = plt.subplots(2, 1, figsize=(9, 5), sharex=True)
+                tt = ct["t_ms"] / 1000
+                ax[0].plot(tt, ct["err_l_x10"] / 10, label="L"); ax[0].plot(tt, ct["err_r_x10"] / 10, label="R")
+                ax[1].plot(tt, ct["duty_l"], label="L"); ax[1].plot(tt, ct["duty_r"], label="R")
+                ax[0].set_ylabel("position error (mm)"); ax[1].set_ylabel("duty"); ax[1].set_xlabel("t (s)")
+                for a_ in ax:
+                    a_.grid(alpha=0.3); a_.legend(fontsize=8)
+                ax[0].set_title(f"{name}: control during the run (every {mt.get('period_ms')} ms)")
+                save(fig, out, f"{name}_trace")
+    md("")
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
@@ -353,6 +441,8 @@ def main():
         elif k == "repeat_turn": do_repeat_turn(fs, out)
         elif k == "sonar": do_sonar(fs, out)
         elif k == "ticks_rev": do_ticks_rev(fs, out)
+    if any(k in groups for k in ["maze_run", "maze_map", "maze_trace"]):
+        do_maze(groups, out)
     (out / "summary.md").write_text("\n".join(summary), encoding="utf-8")
     print(f"\n=> {out / 'summary.md'}")
 
