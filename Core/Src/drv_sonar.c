@@ -20,6 +20,7 @@ typedef struct {
     volatile uint32_t seq;
     int               hist[3];    // 최근 3개 결과 (응답 없음 = 9999)
     uint8_t           hi;
+    volatile int      raw;        // 필터 전 마지막 값 (측정 모드용)
 } Sonar;
 
 static Sonar s[3] = {
@@ -47,6 +48,7 @@ void Sonar_Tick(void)
     // 116 us(약 20 mm) 미만은 HC-SR04가 정확히 못 재는 거리 → "아주 가까움" 20 mm 로 (한 번 튀는 잡음은 아래 중앙값이 걸러 냄)
     int v = 9999;                                             // 응답 없음
     if (p->done && p->width_us < 25000u) v = (p->width_us < 116u) ? 20 : (int)(p->width_us * 10u / 58u);
+    p->raw = (v == 9999) ? -1 : v;
     p->hist[p->hi] = v; p->hi = (uint8_t)((p->hi + 1) % 3);
     p->mm = median3(p->hist[0], p->hist[1], p->hist[2]);     // 한 번 튀는 값은 무시
     if (p->mm == 9999) p->mm = -1;
@@ -77,3 +79,4 @@ void Sonar_EchoIsr(uint16_t pin)
 
 int      Sonar_Mm(uint8_t i)  { return s[i].mm; }
 uint32_t Sonar_Seq(uint8_t i) { return s[i].seq; }
+int      Sonar_RawMm(uint8_t i) { return s[i].raw; }

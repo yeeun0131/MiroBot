@@ -43,5 +43,28 @@ void     Sonar_Tick(void);                    // 1 ms 틱에서 호출 (차례�
 void     Sonar_EchoIsr(uint16_t pin);         // EXTI 콜백에서 호출
 int      Sonar_Mm(uint8_t i);                 // 마지막 거리 mm, -1 = 응답 없음(멀다)
 uint32_t Sonar_Seq(uint8_t i);                // 새 값이 들어올 때마다 +1
+int      Sonar_RawMm(uint8_t i);              // 중앙값 필터 전 마지막 값 (측정 모드용, -1 = 응답 없음)
+
+/* ---------- 측정 모드용 (dev) ---------- */
+// 실행 시간 통계. DWT 사이클 카운터 = CPU 클럭(100 MHz) → 1 사이클 10 ns. hist = 1 µs(100 사이클) 칸, 마지막 칸 = 그 이상
+typedef struct { uint32_t n, max_cyc; uint64_t sum_cyc; uint32_t hist[64]; } LoopStats;
+uint32_t Board_Cycles(void);                  // 지금 DWT->CYCCNT
+void     Stat_Add(LoopStats *st, uint32_t cyc);
+void     Board_IsrStats(LoopStats *out);      // 1 ms 틱 콜백 전체 실행 시간
+void     Board_IsrStatsReset(void);
+void     Motor_SetPwmKhz(int khz);            // 모터 PWM 주파수 (5, 10, 20, 25 kHz). 기본 5
+int      Motor_PwmKhz(void);
+
+/* 플래시 로그 (측정 모드 dev): 내부 플래시 섹터 5~7 (0x08020000~, 384 KB)에 printf 글자를 그대로 저장.
+ * 전원 꺼져도 남음. 지우기는 FlashLog_Erase 로만 (섹터당 1~2초 CPU 멈춤 → 모터 꺼진 상태에서만) */
+void     FlashLog_Start(void);       // 이제부터 printf 를 플래시에도 씀
+void     FlashLog_Stop(void);        // 남은 글자 쓰고 끝. 가득 찼으면 1 반환하는 대신 FlashLog_Full 로 확인
+uint8_t  FlashLog_Full(void);
+uint32_t FlashLog_Used(void);        // 쓴 바이트
+uint32_t FlashLog_Size(void);        // 전체 바이트
+void     FlashLog_Dump(void);        // 저장된 글자 전부 UART 로
+void     FlashLog_Erase(void);
+void     FlashLog_Put(uint8_t c);     // __io_putchar 가 부름
+void     FlashLog_Write(const char *s);   // UART 로는 안 보내고 플래시에만 (미로 주행 로그)
 
 #endif /* DRV_H_ */

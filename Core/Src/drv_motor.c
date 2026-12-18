@@ -29,3 +29,14 @@ void Motor_Set(int left, int right)
 }
 
 void Motor_Off(void) { channel_set(0, 0); channel_set(1, 0); }
+
+// PWM 주파수 = 100 MHz / (PSC+1) / 1000. PSC = 100/kHz - 1 (5 kHz → 19, 20 kHz → 4)
+static int pwm_khz = 5;
+void Motor_SetPwmKhz(int khz)
+{
+    if (khz != 5 && khz != 10 && khz != 20 && khz != 25) return;
+    pwm_khz = khz;
+    __HAL_TIM_SET_PRESCALER(&htim3, (uint32_t)(100 / khz - 1));
+    HAL_TIM_GenerateEvent(&htim3, TIM_EVENTSOURCE_UPDATE);   // 새 분주비 바로 적용
+}
+int Motor_PwmKhz(void) { return pwm_khz; }

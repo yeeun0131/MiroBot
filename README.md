@@ -14,6 +14,10 @@ STM32 Nucleo-F411RE 기반 미로 탐색 로봇 펌웨어.
 
 HTML 파일은 GitHub에서 누르면 코드로 보인다 → **Download raw file** 로 받아서 브라우저로 연다.
 
+## 측정 모드 (dev 브랜치)
+메뉴 `MEASURE` : 제어 루프 실행 시간, 정지마찰, duty-속도 곡선, 계단 응답, 제어 추종(FF/P/PD 비교), 반복 정밀도, 초음파 특성.
+PC 저장·그래프 : `tools/measure/` (README 참고).
+
 ## 하드웨어
 | 부품 | 내용 |
 |---|---|

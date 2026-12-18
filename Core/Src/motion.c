@@ -5,6 +5,8 @@
 #include "drv.h"
 #include "robot_cfg.h"
 #include <math.h>
+#include <string.h>
+#include "main.h"                    // __disable_irq (측정 통계 복사할 때만)
 
 #define DT  (CTRL_DT_MS / 1000.0f)
 
@@ -25,20 +27,27 @@ static struct {
 static uint8_t tick_div;
 static int side_center = SIDE_CENTER_MM;
 
+// 게인 (기본 = robot_cfg.h). 측정 모드에서 FF/P/PD 비교할 때만 바뀜
+static float g_kff = KFF_V, g_kp = KP_POS, g_kd = KD_POS;
+static int   g_dmin = DUTY_MIN;
+static void (*volatile probe)(const MotionSample *s);
+static LoopStats ctrl_st;
+
 static float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
 // 바퀴 하나: 목표 위치/속도 → duty
 static int wheel_duty(float ref, float vref, float pos, float vel)
 {
     float e = ref - pos;
-    float u = KFF_V * vref + KP_POS * e + KD_POS * (vref - vel);
+    float u = g_kff * vref + g_kp * e + g_kd * (vref - vel);
     // 정지 마찰 넘기기용 바닥값 DUTY_MIN
     //  - 움직이는 중: 가야 할 방향(vref)으로 밀 때만 더함. 바퀴가 앞서 있으면 힘만 빼고 거꾸로 차지 않음
     //  - 멈춘 뒤: 오차가 2 mm 넘을 때만 그 방향으로 더함 (끝에서 앞뒤로 떨지 않게)
+    //    (u == 0 은 P/D 게인을 0으로 둔 측정 실험에서만 생김 → 아무 방향으로도 밀지 않음)
     if (fabsf(vref) > 1.0f) {
-        if (u * vref > 0) u += (vref > 0) ? DUTY_MIN : -DUTY_MIN;
-    } else if (fabsf(e) > 2.0f) {
-        u += (u > 0) ? DUTY_MIN : -DUTY_MIN;
+        if (u * vref > 0) u += (vref > 0) ? g_dmin : -g_dmin;
+    } else if (fabsf(e) > 2.0f && u != 0.0f) {
+        u += (u > 0) ? g_dmin : -g_dmin;
     }
     return (int)clampf(u, -DUTY_MAX, DUTY_MAX);
 }
@@ -72,12 +81,21 @@ static void wall_update(void)
     m.corr_v = clampf(K_WALL * e + KD_WALL * de, -WALL_CORR_MAX, WALL_CORR_MAX);
 }
 
+static void ctrl_step(void);
+
+// 1 ms 틱마다 불림. CTRL_DT_MS(2 ms)마다 한 번 제어 계산
 static void ctrl_1ms(void)
 {
     if (!m.active) return;
     if (++tick_div < CTRL_DT_MS) return;
     tick_div = 0;
+    uint32_t c0 = Board_Cycles();
+    ctrl_step();
+    Stat_Add(&ctrl_st, Board_Cycles() - c0);   // 제어 계산 실행 시간 (측정 모드)
+}
 
+static void ctrl_step(void)
+{
     // 1) 사다리꼴 프로파일: 남은 거리에서 멈출 수 있는 속도 이하로
     float remain = m.dist - m.s;
     float vstop  = sqrtf(2.0f * ACC_MM_S2 * (remain > 0 ? remain : 0));
@@ -111,7 +129,12 @@ static void ctrl_1ms(void)
             Motor_Off(); m.active = 0; return;
         }
     }
-    Motor_Set(wheel_duty(refl, vrl, pl, vl), wheel_duty(refr, vrr, pr, vr));
+    int dl = wheel_duty(refl, vrl, pl, vl), dr = wheel_duty(refr, vrr, pr, vr);
+    Motor_Set(dl, dr);
+    if (probe) {                                 // 측정 모드: 이번 제어 주기 값 기록
+        MotionSample s = { { refl, refr }, { vrl, vrr }, { pl, pr }, { vl, vr }, { dl, dr } };
+        probe(&s);
+    }
 }
 
 static void start(float dist, float vmax, int8_t sl, int8_t sr, uint8_t follow)
@@ -148,3 +171,10 @@ void    Motion_Abort(void) { m.active = 0; Motor_Off(); }
 void    Motion_SetSideCenter(int mm) { side_center = mm; }
 int     Motion_SideCenter(void) { return side_center; }
 float   Motion_Done_mm(void) { return m.done_mm; }
+
+/* ---------- 측정 모드용 ---------- */
+void Motion_SetProbe(void (*fn)(const MotionSample *s)) { probe = fn; }
+void Motion_SetGains(float kff, float kp, float kd, int duty_min) { g_kff = kff; g_kp = kp; g_kd = kd; g_dmin = duty_min; }
+void Motion_ResetGains(void) { Motion_SetGains(KFF_V, KP_POS, KD_POS, DUTY_MIN); }
+void Motion_CtrlStats(LoopStats *out) { __disable_irq(); *out = ctrl_st; __enable_irq(); }
+void Motion_CtrlStatsReset(void) { __disable_irq(); memset(&ctrl_st, 0, sizeof ctrl_st); __enable_irq(); }
