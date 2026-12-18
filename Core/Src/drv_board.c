@@ -77,6 +77,15 @@ void FlashLog_Put(uint8_t c)
     flog_word |= (uint32_t)c << (8 * flog_n);
     if (++flog_n == 4) flog_flush();
 }
+void FlashLog_Write(const char *s)
+{
+    flog_find();
+    uint8_t was = flog_on;
+    flog_on = 1;
+    while (*s) FlashLog_Put((uint8_t)*s++);
+    flog_flush();
+    flog_on = was;
+}
 void FlashLog_Start(void) { flog_find(); flog_word = 0; flog_n = 0; flog_on = 1; }
 void FlashLog_Stop(void)
 {

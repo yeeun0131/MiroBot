@@ -10,6 +10,9 @@
  *      회전은 몸통 가운데 기준: 앞으로 PIVOT_FWD_MM → 제자리 회전 → (뒤로 PIVOT_FWD_MM + 한 칸 전진 = 한 번에)
  *      앞벽이 있으면 앞으로 가는 거리를 앞 센서 값 - TURN_FRONT_CLEAR_MM 까지로 줄임 (모서리가 벽 긁지 않게)
  * 최단주행: 벽을 안 읽고, 이어진 직진 칸을 한 번에 빠르게 달림
+ *
+ * 주행 로그 (dev): RUN MAZE 한 번 = 플래시 로그에 "#BEGIN maze_run" 블록 하나 (UART 로는 안 나감).
+ *   동작 하나 끝날 때마다 CSV 한 줄 → 측정 메뉴 LOG DUMP 로 꺼냄. 가득 차면 기록만 멈추고 주행은 계속
  */
 #include "maze_run.h"
 #include "drv.h"
@@ -18,6 +21,8 @@
 #include "robot_cfg.h"
 #include "measure.h"
 #include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
 
 static const char *menu[] = {
     "RUN MAZE", "SENSOR VIEW", "CAL PUSH 25cm", "CAL TURN 4x90",
@@ -27,9 +32,43 @@ static const char *menu[] = {
 static int sel;
 
 static const char *act_name[] = { "FWD", "RIGHT", "BACK", "LEFT", "STOP", "STUCK" };
+static const char *act_name_short(MazeRel a) { return act_name[a]; }
 static const char dirc[4] = { 'N', 'E', 'S', 'W' };
 
 enum { OK = 0, USER_STOP = -1, MOTION_ERR = -2 };
+
+/* ================= 주행 로그 (플래시) ================= */
+static struct {
+    uint16_t step;
+    uint32_t t0;
+    const char *phase;               // 동작 정할 때 단계 이름
+    uint8_t  x, y, heading;          // 동작 전 칸/방향
+    int      f, l, r;                // 센서 mm (최단주행은 -1)
+    uint8_t  walls;                  // 벽 F=4 L=2 R=1
+    int      fwd;                    // 회전 전에 실제로 앞으로 간 mm (회전 없으면 -1)
+    uint16_t turns, errors;
+    const char *result;
+    uint32_t t_explore;               // 탐색+복귀 끝난 시각 (ms, 시작 기준)
+} lg;
+
+static void mlog(const char *fmt, ...)
+{
+    char b[200];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    FlashLog_Write(b);
+}
+
+// 동작 하나 기록 (로봇이 멈춘 뒤 부름)
+static void mlog_row(MazeRel a, int cells, int32_t el, int32_t er, uint32_t ms, int res)
+{
+    static const char *rn[] = { "ok", "stopped", "motion_error" };
+    mlog("%u,%s,%lu,%u,%u,%c,%d,%d,%d,%u,%s,%d,%d,%ld,%ld,%lu,%s\r\n",
+         lg.step++, lg.phase, (unsigned long)(Board_Ms() - lg.t0), lg.x, lg.y, "NESW"[lg.heading & 3],
+         lg.f, lg.l, lg.r, lg.walls, a <= REL_STUCK ? act_name_short(a) : "?", cells, lg.fwd,
+         (long)el, (long)er, (unsigned long)ms, rn[res == OK ? 0 : (res == USER_STOP ? 1 : 2)]);
+}
 
 /* ================= 공통 도우미 ================= */
 static int pause_ms(uint32_t ms)                 // 기다리는 동안 버튼 → 정지
@@ -100,6 +139,8 @@ static int turn_body_start(float deg, float *fwd)
 {
     int r;
     if ((r = turn_fwd_mm(fwd)) != OK) return r;
+    lg.fwd = (int)*fwd;
+    lg.turns++;
     if (*fwd > 1.0f) {
         Motion_Forward(*fwd, V_ALIGN, 0);
         if ((r = wait_motion()) != OK) return r;
@@ -124,7 +165,19 @@ static int turn_body(float deg)
 //   90°: 몸통 가운데가 새 방향으로 PIVOT_FWD_MM 앞에 있음 → cells 칸 - PIVOT_FWD_MM
 //        (앞으로 덜 간 만큼은 옆으로 비껴 있음 → 옆벽 따라가며 맞춤)
 //   180°: 덜 간 만큼 뒤에 있음 → cells 칸 - (2·PIVOT_FWD_MM - fwd)
+static int do_move_inner(MazeRel a, int cells, float v);
 static int do_move(MazeRel a, int cells, float v)
+{
+    int32_t l0 = Encoder_L(), r0 = Encoder_R();
+    uint32_t t0 = Board_Ms();
+    lg.fwd = -1;
+    int r = do_move_inner(a, cells, v);
+    if (r == MOTION_ERR) lg.errors++;
+    Motor_Off();                                  // 멈춘 뒤에 플래시 기록 (주행 중 CPU 안 멈추게)
+    mlog_row(a, cells, Encoder_L() - l0, Encoder_R() - r0, Board_Ms() - t0, r);
+    return r;
+}
+static int do_move_inner(MazeRel a, int cells, float v)
 {
     int r;
     float dist = cells * CELL_MM;
@@ -167,6 +220,7 @@ static void show_pose(const char *line2)
 static void stop_screen(int why)
 {
     Motor_Off();
+    lg.result = (why == USER_STOP) ? "stopped" : (why == MOTION_ERR) ? "motion_error" : "stuck";
     if (why == USER_STOP) { Lcd_Line(1, "STOPPED (btn)"); printf("Stopped by button\r\n"); }
     else if (why == MOTION_ERR) {
         Lcd_Line(1, "MOTION ERR");
@@ -192,6 +246,8 @@ static int fast_run(void)
         }
         printf("  %s + %d cell(s)\r\n", act_name[a], n);
         Lcd_Line(1, "%s +%d", act_name[a], n);
+        lg.phase = "fast"; lg.x = mapp.x; lg.y = mapp.y; lg.heading = mapp.heading;
+        lg.f = lg.l = lg.r = -1; lg.walls = 0;
         int r = do_move(a, n, V_FAST);
         if (r != OK) return r;
         int mm[3];
@@ -202,7 +258,28 @@ static int fast_run(void)
     return pending == REL_STOP ? OK : MOTION_ERR;
 }
 
+static void run_maze_inner(void);
 static void run_maze(void)
+{
+    memset(&lg, 0, sizeof lg);
+    lg.t0 = Board_Ms(); lg.result = "?"; lg.phase = "?";
+    if (FlashLog_Full()) printf("(flash log full: this run is not saved. MEASURE > LOG CLEAR)\r\n");
+    mlog("#BEGIN maze_run\r\n#goal_x=%d\r\n#goal_y=%d\r\n#enc_counts_per_mm_x100=%d\r\n#track_mm_x10=%d\r\n"
+         "#pivot_fwd_mm_x10=%d\r\n#turn_front_clear_mm=%d\r\n#front_stop_mm=%d\r\n#wall_mm=%d\r\n"
+         "#v_explore=%d\r\n#v_fast=%d\r\n#ms=%lu\r\n",
+         GOAL_X, GOAL_Y, (int)(ENC_COUNTS_PER_MM * 100), (int)(TRACK_MM * 10), (int)(PIVOT_FWD_MM * 10),
+         (int)TURN_FRONT_CLEAR_MM, FRONT_STOP_MM, WALL_MM, (int)V_EXPLORE, (int)V_FAST, (unsigned long)lg.t0);
+    mlog("step,phase,t_ms,x,y,heading,f_mm,l_mm,r_mm,walls_flr,action,cells,turn_fwd_mm,enc_l,enc_r,move_ms,result\r\n");
+    run_maze_inner();
+    uint32_t total = Board_Ms() - lg.t0;
+    mlog("#result=%s\r\n#total_ms=%lu\r\n#explore_return_ms=%lu\r\n#explore_cells=%u\r\n#return_cells=%u\r\n"
+         "#fast_cells=%u\r\n#rounds=%u\r\n#turns=%u\r\n#motion_errors=%u\r\n#side_center_mm=%d\r\n#END\r\n",
+         lg.result, (unsigned long)total, (unsigned long)lg.t_explore, mapp.moves[0], mapp.moves[1],
+         mapp.moves[2], mapp.round, lg.turns, lg.errors, Motion_SideCenter());
+    if (FlashLog_Full()) { Lcd_Line(1, "LOG FULL"); printf("#LOG FULL\r\n"); }
+}
+
+static void run_maze_inner(void)
 {
     int r, mm[3];
     MazeApp_Init(GOAL_X, GOAL_Y);
@@ -228,7 +305,8 @@ static void run_maze(void)
             Button_Clear();
             BtnEvent e;
             while ((e = Button_Get()) == BTN_NONE) {}
-            if (e == BTN_LONG) return;
+            if (e == BTN_LONG) { lg.result = "explore_only"; return; }
+            lg.t_explore = Board_Ms() - lg.t0;
             Lcd_Line(1, "FAST in 2s");
             if ((r = pause_ms(2000)) != OK) { stop_screen(r); return; }
             r = fast_run();
@@ -237,6 +315,7 @@ static void run_maze(void)
             show_pose("");
             Lcd_Line(1, "GOAL! fast %d", mapp.moves[2]);
             printf("GOAL! fast run %d cells\r\n", mapp.moves[2]);
+            lg.result = "goal";
             print_map();
             Button_Clear();
             while (Button_Get() == BTN_NONE) {}
@@ -251,6 +330,8 @@ static void run_maze(void)
 
         // 4) 두뇌에 묻기
         uint8_t px = mapp.x, py = mapp.y;
+        lg.x = px; lg.y = py; lg.heading = mapp.heading;
+        lg.f = mm[0]; lg.l = mm[1]; lg.r = mm[2]; lg.walls = (uint8_t)(f << 2 | l << 1 | rr);
         MazeRel a = MazeApp_Step(f, l, rr);
         printf("(%d,%d) F=%d L=%d R=%d mm -> wall F%d L%d R%d -> %s [%s]\r\n",
                px, py, mm[0], mm[1], mm[2], f, l, rr, act_name[a], MazeApp_PhaseName(mapp.phase));
@@ -263,6 +344,7 @@ static void run_maze(void)
         if (a == REL_STOP) continue;                 // 탐색 끝 → 위에서 WAIT_FAST 처리
 
         // 5) 실행
+        lg.phase = MazeApp_PhaseName(mapp.phase);
         show_pose(act_name[a]);
         if ((r = do_move(a, 1, V_EXPLORE)) != OK) { stop_screen(r); return; }
     }

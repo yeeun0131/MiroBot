@@ -65,5 +65,6 @@ uint32_t FlashLog_Size(void);        // 전체 바이트
 void     FlashLog_Dump(void);        // 저장된 글자 전부 UART 로
 void     FlashLog_Erase(void);
 void     FlashLog_Put(uint8_t c);     // __io_putchar 가 부름
+void     FlashLog_Write(const char *s);   // UART 로는 안 보내고 플래시에만 (미로 주행 로그)
 
 #endif /* DRV_H_ */
