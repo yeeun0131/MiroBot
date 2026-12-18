@@ -7,6 +7,7 @@
  *   3) 앞벽이 있으면 앞벽까지 거리를 FRONT_STOP_MM 으로 맞춤 (앞뒤 오차 없애기)
  *   4) MazeApp_Step(앞, 왼, 오) → 플러드필이 다음 동작 결정 (동점이면 앞 > 오 > 왼 > 뒤)
  *   5) 회전 (오 -90 / 왼 +90 / 뒤 180) → 한 칸 전진 (옆벽 보고 가운데)
+ *      회전은 몸통 가운데 기준: 앞으로 PIVOT_FWD_MM → 제자리 회전 → (뒤로 PIVOT_FWD_MM + 한 칸 전진 = 한 번에)
  * 최단주행: 벽을 안 읽고, 이어진 직진 칸을 한 번에 빠르게 달림
  */
 #include "maze_run.h"
@@ -76,15 +77,38 @@ static int align_front(int front_mm)
     return wait_motion();
 }
 
-// 동작 실행: 회전 → cells 칸 전진
+// 몸통 가운데 기준 회전의 앞 두 단계: 몸통 가운데까지 앞으로 → 제자리 회전
+// (세 번째 단계 "뒤로 PIVOT_FWD_MM" 은 부르는 쪽에서 처리: 미로에서는 다음 전진에 합침)
+static int turn_body_start(float deg)
+{
+    int r;
+    Motion_Forward(PIVOT_FWD_MM, V_ALIGN, 0);
+    if ((r = wait_motion()) != OK) return r;
+    Motion_Turn(deg, V_TURN);
+    if ((r = wait_motion()) != OK) return r;
+    return pause_ms(80);
+}
+
+// 몸통 가운데를 중심으로 deg 만큼 회전 (+ 왼쪽). 끝나면 몸통 가운데는 처음 자리
+static int turn_body(float deg)
+{
+    int r = turn_body_start(deg);
+    if (r != OK) return r;
+    Motion_Forward(-PIVOT_FWD_MM, V_ALIGN, 0);
+    return wait_motion();
+}
+
+// 동작 실행: (몸통 가운데 기준) 회전 → cells 칸 전진
 static int do_move(MazeRel a, int cells, float v)
 {
-    int r = OK;
-    if (a == REL_RIGHT)      Motion_Turn(-90, V_TURN);
-    else if (a == REL_LEFT)  Motion_Turn(+90, V_TURN);
-    else if (a == REL_BACK)  Motion_Turn(180, V_TURN);
-    if (a != REL_FRONT) { if ((r = wait_motion()) != OK) return r; if ((r = pause_ms(80)) != OK) return r; }
-    Motion_Forward(cells * CELL_MM, v, 1);
+    int r;
+    float dist = cells * CELL_MM;
+    if (a != REL_FRONT) {
+        float deg = (a == REL_RIGHT) ? -90.0f : (a == REL_LEFT) ? 90.0f : 180.0f;
+        if ((r = turn_body_start(deg)) != OK) return r;
+        dist -= PIVOT_FWD_MM;            // "뒤로 PIVOT_FWD_MM → 앞으로 cells 칸" 을 한 번에
+    }
+    Motion_Forward(dist, v, 1);
     return wait_motion();
 }
 
@@ -258,8 +282,7 @@ static void cal_turn(void)
     if (pause_ms(2000) != OK) return;
     for (int i = 0; i < 4; i++) {
         Lcd_Line(1, "right 90 #%d", i + 1);
-        Motion_Turn(-90, V_TURN);
-        int r = wait_motion();
+        int r = turn_body(-90);                  // 몸통 가운데 기준 (몸통이 제자리에서 돎)
         if (r != OK) { stop_screen(r); return; }
         if (pause_ms(500) != OK) return;
     }
