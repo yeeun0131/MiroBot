@@ -51,6 +51,8 @@ static struct {
     int32_t  turn_l, turn_r;         // 회전하는 동안만 바퀴 틱
     uint16_t turns, errors;
     const char *result;
+    uint8_t  open;                    // 블록 열려 있음 (아직 #END 안 씀)
+    uint8_t  tx, ty, th;              // 동작 끝난 칸/방향
     uint32_t t_explore;               // 탐색+복귀 끝난 시각 (ms, 시작 기준)
 } lg;
 
@@ -85,7 +87,7 @@ static void trace_probe(const MotionSample *s)      // 1 ms 인터럽트 안
 
 static void mlog(const char *fmt, ...)
 {
-    char b[200];
+    char b[400];
     va_list ap; va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
@@ -100,7 +102,7 @@ static void mlog_row(MazeRel a, int cells, int32_t el, int32_t er, uint32_t ms, 
          lg.step++, lg.phase, (unsigned long)(Board_Ms() - lg.t0), lg.x, lg.y, "NESW"[lg.heading & 3],
          lg.f, lg.l, lg.r, lg.walls, a <= REL_STUCK ? act_name_short(a) : "?", cells,
          lg.turn_deg, lg.fwd, (long)lg.turn_l, (long)lg.turn_r,
-         (long)el, (long)er, (unsigned long)ms, mapp.x, mapp.y, "NESW"[mapp.heading & 3],
+         (long)el, (long)er, (unsigned long)ms, lg.tx, lg.ty, "NESW"[lg.th & 3],
          rn[res == OK ? 0 : (res == USER_STOP ? 1 : 2)]);
 }
 
@@ -253,6 +255,8 @@ static void show_pose(const char *line2)
     Lcd_Line(1, "%s", line2);
 }
 
+static void lg_finish(const char *part);
+static const char *lg_part;
 // 정지/에러 화면 → 버튼 누르면 메뉴로
 static void stop_screen(int why)
 {
@@ -263,6 +267,7 @@ static void stop_screen(int why)
         Lcd_Line(1, "MOTION ERR");
         printf("Motion error: wheel could not follow (hit wall? motor dir? battery?) -> MOTOR TEST menu\r\n");
     }
+    lg_finish(lg_part);
     print_map();
     Button_Clear();
     while (Button_Get() == BTN_NONE) {}
@@ -273,17 +278,21 @@ static int fast_run(void)
 {
     MazeApp_StartFast();
     printf("FAST RUN\r\n");
+    uint8_t sx = mapp.x, sy = mapp.y, sh = mapp.heading;   // 다음 동작 시작 칸/방향 (기록용)
     MazeRel pending = MazeApp_Step(0, 0, 0);       // 최단주행은 벽을 안 읽음
     while (pending <= REL_LEFT) {
         MazeRel a = pending;
         int n = 1;
+        lg.x = sx; lg.y = sy; lg.heading = sh;
         for (;;) {                                  // 이어지는 직진은 한 번에
+            uint8_t bx = mapp.x, by = mapp.y, bh = mapp.heading;
             MazeRel b = MazeApp_Step(0, 0, 0);
-            if (b == REL_FRONT) n++; else { pending = b; break; }
+            if (b == REL_FRONT) n++;
+            else { pending = b; lg.tx = bx; lg.ty = by; lg.th = bh; sx = bx; sy = by; sh = bh; break; }
         }
         printf("  %s + %d cell(s)\r\n", act_name[a], n);
         Lcd_Line(1, "%s +%d", act_name[a], n);
-        lg.phase = "fast"; lg.x = mapp.x; lg.y = mapp.y; lg.heading = mapp.heading;
+        lg.phase = "fast";
         lg.f = lg.l = lg.r = -1; lg.walls = 0;
         int r = do_move(a, n, V_FAST);
         if (r != OK) return r;
@@ -296,22 +305,27 @@ static int fast_run(void)
 }
 
 static void run_maze_inner(void);
-static void run_maze(void)
+
+// 블록 시작 (part = "explore" 탐색+복귀 / "fast" 최단주행). 주행 기록 버퍼·통계도 새로
+static void lg_begin(const char *part)
 {
-    memset(&lg, 0, sizeof lg);
-    lg.t0 = Board_Ms(); lg.result = "?"; lg.phase = "?";
-    if (FlashLog_Full()) printf("(flash log full: this run is not saved. MEASURE > LOG CLEAR)\r\n");
-    mlog("#BEGIN maze_run\r\n#goal_x=%d\r\n#goal_y=%d\r\n#enc_counts_per_mm_x100=%d\r\n#track_mm_x10=%d\r\n"
-         "#pivot_fwd_mm_x10=%d\r\n#turn_front_clear_mm=%d\r\n#front_stop_mm=%d\r\n#wall_mm=%d\r\n"
-         "#v_explore=%d\r\n#v_fast=%d\r\n#ms=%lu\r\n",
-         GOAL_X, GOAL_Y, (int)(ENC_COUNTS_PER_MM * 100), (int)(TRACK_MM * 10), (int)(PIVOT_FWD_MM * 10),
-         (int)TURN_FRONT_CLEAR_MM, FRONT_STOP_MM, WALL_MM, (int)V_EXPLORE, (int)V_FAST, (unsigned long)lg.t0);
+    lg.open = 1; lg.turns = 0; lg.errors = 0; lg.result = "?";
+    mlog("#BEGIN maze_run\r\n#part=%s\r\n#ms=%lu\r\n#goal_x=%d\r\n#goal_y=%d\r\n#enc_counts_per_mm_x100=%d\r\n#track_mm_x10=%d\r\n",
+         part, (unsigned long)lg.t0, GOAL_X, GOAL_Y, (int)(ENC_COUNTS_PER_MM * 100), (int)(TRACK_MM * 10));
+    mlog("#pivot_fwd_mm_x10=%d\r\n#turn_front_clear_mm=%d\r\n#front_stop_mm=%d\r\n#wall_mm=%d\r\n#v_explore=%d\r\n#v_fast=%d\r\n",
+         (int)(PIVOT_FWD_MM * 10), (int)TURN_FRONT_CLEAR_MM, FRONT_STOP_MM, WALL_MM, (int)V_EXPLORE, (int)V_FAST);
     mlog("step,phase,t_ms,x,y,heading,f_mm,l_mm,r_mm,walls_flr,action,cells,turn_deg,turn_fwd_mm,turn_enc_l,turn_enc_r,enc_l,enc_r,move_ms,to_x,to_y,to_heading,result\r\n");
     memset(&tr, 0, sizeof tr);
     tr.buf = Measure_Buffer(&tr.cap);
     Board_IsrStatsReset(); Motion_CtrlStatsReset();
     Motion_SetProbe(trace_probe);
-    run_maze_inner();
+}
+
+// 블록 끝: 요약 + 벽 지도 + 제어 기록. 버튼 기다리기 "전에" 부름 (그 화면에서 전원 꺼도 남게)
+static void lg_finish(const char *part)
+{
+    if (!lg.open) return;
+    lg.open = 0;
     Motion_SetProbe(0);
     Motor_Off();
     uint32_t total = Board_Ms() - lg.t0;
@@ -323,14 +337,13 @@ static void run_maze(void)
          (unsigned long)(cs.n ? cs.sum_cyc * 10 / cs.n : 0), (unsigned long)(cs.max_cyc * 10),
          (int)(tr.emax * 10), (int)(erms * 10));
     mlog("#result=%s\r\n#total_ms=%lu\r\n#explore_return_ms=%lu\r\n#explore_cells=%u\r\n#return_cells=%u\r\n"
-         "#fast_cells=%u\r\n#rounds=%u\r\n#turns=%u\r\n#motion_errors=%u\r\n#side_center_mm=%d\r\n",
+         "#fast_cells=%u\r\n#rounds=%u\r\n#turns=%u\r\n#motion_errors=%u\r\n#side_center_mm=%d\r\n#END\r\n",
          lg.result, (unsigned long)total, (unsigned long)lg.t_explore, mapp.moves[0], mapp.moves[1],
          mapp.moves[2], mapp.round, lg.turns, lg.errors, Motion_SideCenter());
-    mlog("#END\r\n");
 
     // 벽 지도 (로봇이 알아낸 대로). 1 = 벽, known 0 이면 그 방향은 못 봄
-    mlog("#BEGIN maze_map\r\n#ms=%lu\r\n#goal_x=%d\r\n#goal_y=%d\r\nx,y,wall_n,wall_e,wall_s,wall_w,known_n,known_e,known_s,known_w,visited\r\n",
-         (unsigned long)lg.t0, GOAL_X, GOAL_Y);
+    mlog("#BEGIN maze_map\r\n#part=%s\r\n#ms=%lu\r\n#goal_x=%d\r\n#goal_y=%d\r\nx,y,wall_n,wall_e,wall_s,wall_w,known_n,known_e,known_s,known_w,visited\r\n",
+         part, (unsigned long)lg.t0, GOAL_X, GOAL_Y);
     for (int y = 0; y < MAZE_H; y++)
         for (int x = 0; x < MAZE_W; x++) {
             uint8_t w = maze.wall[x][y], k = maze.known[x][y];
@@ -341,14 +354,26 @@ static void run_maze(void)
     mlog("#END\r\n");
 
     // 제어 기록 (50 ms 마다): 바퀴 위치 오차, duty
-    mlog("#BEGIN maze_trace\r\n#ms=%lu\r\n#period_ms=%d\r\n#truncated=%d\r\nt_ms,step,err_l_x10,err_r_x10,duty_l,duty_r\r\n",
-         (unsigned long)lg.t0, TR_EVERY * CTRL_DT_MS, tr.full);
+    mlog("#BEGIN maze_trace\r\n#part=%s\r\n#ms=%lu\r\n#period_ms=%d\r\n#truncated=%d\r\nt_ms,step,err_l_x10,err_r_x10,duty_l,duty_r\r\n",
+         part, (unsigned long)lg.t0, TR_EVERY * CTRL_DT_MS, tr.full);
     for (int i = 0; i + TR_COLS <= tr.n; i += TR_COLS) {
         int16_t *p = tr.buf + i;
         mlog("%ld,%d,%d,%d,%d,%d\r\n", (long)p[0] * 10, p[1], p[2], p[3], p[4], p[5]);
     }
     mlog("#END\r\n");
     if (FlashLog_Full()) { Lcd_Line(1, "LOG FULL"); printf("#LOG FULL\r\n"); }
+}
+
+static const char *lg_part = "explore";
+static void run_maze(void)
+{
+    memset(&lg, 0, sizeof lg);
+    lg.t0 = Board_Ms(); lg.phase = "?";
+    if (FlashLog_Full()) printf("(flash log full: this run is not saved. MEASURE > LOG CLEAR)\r\n");
+    lg_part = "explore";
+    lg_begin(lg_part);
+    run_maze_inner();
+    lg_finish(lg_part);
 }
 
 static void run_maze_inner(void)
@@ -374,11 +399,15 @@ static void run_maze_inner(void)
             printf("Explore done: rounds %d, %d + %d cells. Short press = FAST, long = menu\r\n",
                    mapp.round, mapp.moves[0], mapp.moves[1]);
             show_pose("press=FAST RUN");
+            lg.result = "explore_done";
+            lg.t_explore = Board_Ms() - lg.t0;
+            lg_finish(lg_part);                     // 여기서 전원 꺼도 탐색 기록은 남음
             Button_Clear();
             BtnEvent e;
             while ((e = Button_Get()) == BTN_NONE) {}
-            if (e == BTN_LONG) { lg.result = "explore_only"; return; }
-            lg.t_explore = Board_Ms() - lg.t0;
+            if (e == BTN_LONG) return;
+            lg_part = "fast";
+            lg_begin(lg_part);
             Lcd_Line(1, "FAST in 2s");
             if ((r = pause_ms(2000)) != OK) { stop_screen(r); return; }
             r = fast_run();
@@ -388,6 +417,7 @@ static void run_maze_inner(void)
             Lcd_Line(1, "GOAL! fast %d", mapp.moves[2]);
             printf("GOAL! fast run %d cells\r\n", mapp.moves[2]);
             lg.result = "goal";
+            lg_finish(lg_part);
             print_map();
             Button_Clear();
             while (Button_Get() == BTN_NONE) {}
@@ -417,6 +447,7 @@ static void run_maze_inner(void)
 
         // 5) 실행
         lg.phase = MazeApp_PhaseName(mapp.phase);
+        lg.tx = mapp.x; lg.ty = mapp.y; lg.th = mapp.heading;   // Step 이 이미 다음 칸으로 바꿔 둠
         show_pose(act_name[a]);
         if ((r = do_move(a, 1, V_EXPLORE)) != OK) { stop_screen(r); return; }
     }

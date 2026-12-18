@@ -31,7 +31,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     f = None
     lines = 0
-    print(f"listening on {a.port} … (Ctrl+C to stop)")
+    raw_path = out / f"raw_{datetime.datetime.now().strftime('%m%d_%H%M%S')}.txt"
+    raw_f = open(raw_path, "w", encoding="utf-8", newline="\n")   # 받은 글자 전부 (블록이 깨져도 남게)
+    print(f"listening on {a.port} … (Ctrl+C to stop)  raw -> {raw_path}")
     with serial.Serial(a.port, a.baud, timeout=1) as s:
         while True:
             try:
@@ -41,6 +43,12 @@ def main():
             if not raw:
                 continue
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            raw_f.write(line + "\n"); raw_f.flush()
+            if f and (line.startswith("#BEGIN ") or line.startswith("#DUMP END") or line.startswith("== ")):
+                f.write("#incomplete=1\n")       # #END 없이 끝난 블록 (주행 중 전원 끔/리셋)
+                f.close()
+                print(f"<-- saved INCOMPLETE ({lines} data lines)")
+                f = None
             if line.startswith("#BEGIN "):
                 name = line.split(maxsplit=1)[1].strip()
                 stamp = datetime.datetime.now().strftime("%m%d_%H%M%S")
@@ -62,12 +70,14 @@ def main():
                 continue
             if f:
                 f.write(line + "\n")
+                f.flush()
                 if not line.startswith("#"):
                     lines += 1
             else:
                 print(line)
     if f:
         f.close()
+    raw_f.close()
 
 
 if __name__ == "__main__":

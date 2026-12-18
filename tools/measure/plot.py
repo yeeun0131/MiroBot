@@ -322,12 +322,14 @@ def do_maze(groups, out):
     for kind in ["maze_run", "maze_map", "maze_trace"]:
         for f in groups.get(kind, []):
             meta, c = read(f)
-            runs.setdefault(meta.get("ms", f), {})[kind] = (meta, c, f)
+            key = (float(meta.get("ms", 0) or 0), 1 if meta.get("part") == "fast" else 0, meta.get("ms", f))
+            runs.setdefault(key, {})[kind] = (meta, c, f)
     md("## RUN MAZE 주행", "",
        "| 주행 | 결과 | 전체 s | 탐색+복귀 s | 탐색/복귀/최단 칸 | 회전 | 에러 | 위치 오차 max/RMS mm | ISR 평균/최대 µs | 제어 평균/최대 µs |",
        "|---|---|---|---|---|---|---|---|---|---|")
-    for i, (key, r) in enumerate(sorted(runs.items(), key=lambda kv: float(kv[0]) if str(kv[0]).isdigit() else 0)):
-        name = f"maze_{i + 1}"
+    for i, (key, r) in enumerate(sorted(runs.items(), key=lambda kv: kv[0][:2])):
+        part = next((v[0].get("part") for v in r.values() if v[0].get("part")), "")
+        name = f"maze_{i + 1}" + (f"_{part}" if part else "")
         if "maze_run" in r:
             m, c, f = r["maze_run"]
             g = lambda k, d=0: float(m.get(k, d))
@@ -355,7 +357,7 @@ def do_maze(groups, out):
             ax.add_patch(plt.Rectangle((gx, gy), 1, 1, color="gold", alpha=0.4, zorder=0))
         if "maze_run" in r:
             m, c, f = r["maze_run"]
-            ph = c["phase"]
+            ph = np.char.lower(c["phase"].astype(str))
             for p in PHASE_COL:
                 sel = np.nonzero(ph == p)[0]
                 for n, j in enumerate(sel):
