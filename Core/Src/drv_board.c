@@ -1,0 +1,123 @@
+/*
+ * drv_board.c — 1층: 보드 공통 (타이머 시작, 1 ms 틱, 콜백, UART printf, 버튼, LCD)
+ */
+#include "main.h"
+#include "drv.h"
+#include "lcd.h"
+#include "hw_test.h"
+#include <stdio.h>
+#include <stdarg.h>
+
+extern I2C_HandleTypeDef  hi2c1;
+extern TIM_HandleTypeDef  htim1, htim2, htim3, htim4, htim5;
+extern UART_HandleTypeDef huart2;
+
+static volatile uint32_t ms_tick;
+static void (*volatile ctrl_hook)(void);
+static uint8_t lcd_ok;
+
+/* ---------- printf → UART2 (ST-LINK 가상 COM, 115200) ---------- */
+#if !HW_TEST_OLD                 // 처음 부품 테스트(hw_test_old.c)는 같은 함수를 자기가 가짐
+int __io_putchar(int ch)
+{
+    uint8_t c = (uint8_t)ch;
+    HAL_UART_Transmit(&huart2, &c, 1, 10);
+    return ch;
+}
+#endif
+
+/* ---------- 버튼: 1 ms마다 핀을 읽어서 짧게/길게 판정 ---------- */
+#define BTN_SHORT_MIN_MS 30
+#define BTN_LONG_MS      800
+static volatile uint16_t btn_held;      // 누르고 있는 ms
+static volatile uint8_t  btn_event;     // BtnEvent
+static volatile uint8_t  btn_long_sent;
+
+static void button_tick(void)
+{
+    uint8_t down = HAL_GPIO_ReadPin(BTN_START_GPIO_Port, BTN_START_Pin) == GPIO_PIN_RESET;  // B1은 누르면 0
+    if (down) {
+        if (btn_held < 60000) btn_held++;
+        if (btn_held >= BTN_LONG_MS && !btn_long_sent) { btn_event = BTN_LONG; btn_long_sent = 1; }
+    } else {
+        if (btn_held >= BTN_SHORT_MIN_MS && !btn_long_sent) btn_event = BTN_SHORT;
+        btn_held = 0; btn_long_sent = 0;
+    }
+}
+
+BtnEvent Button_Get(void)
+{
+    BtnEvent e = (BtnEvent)btn_event;
+    btn_event = BTN_NONE;
+    return e;
+}
+void Button_Clear(void) { btn_event = BTN_NONE; }
+
+/* ---------- 인터럽트 콜백 (프로젝트에 이 두 함수는 여기 하나만 있어야 함) ---------- */
+#if !HW_TEST_OLD
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance != TIM2) return;      // TIM2 = 1 ms
+    ms_tick++;
+    Encoder_Tick();
+    Sonar_Tick();
+    button_tick();
+    if (ctrl_hook) ctrl_hook();               // motion 제어
+    if (ms_tick % (lcd_ok ? 500u : 100u) == 0) HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);  // 살아있음 표시
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == BTN_START_Pin) return;    // 버튼은 틱에서 읽음
+    Sonar_EchoIsr(GPIO_Pin);
+}
+#endif /* !HW_TEST_OLD */
+
+/* ---------- 공통 ---------- */
+uint32_t Board_Ms(void) { return ms_tick; }
+void Board_SetCtrlHook(void (*fn)(void)) { ctrl_hook = fn; }
+void Board_DelayMs(uint32_t ms) { uint32_t t0 = ms_tick; while (ms_tick - t0 < ms) {} }
+
+/* ---------- LCD ---------- */
+uint8_t Lcd_Ok(void) { return lcd_ok; }
+void Lcd_Clear(void) { if (lcd_ok) LCD_Clear(); }
+
+void Lcd_Line(uint8_t row, const char *fmt, ...)
+{
+    if (!lcd_ok) return;
+    char t[24], b[17];
+    va_list ap; va_start(ap, fmt); vsnprintf(t, sizeof t, fmt, ap); va_end(ap);
+    snprintf(b, sizeof b, "%-16.16s", t);    // 16칸에 맞춰 자르고 공백 채움 (이전 글자 지움)
+    LCD_Cursor(row, 0);
+    LCD_String(b);
+}
+
+// PCF8574(0x20~0x27) / PCF8574A(0x38~0x3F) 주소 자동 찾기
+static void lcd_find(void)
+{
+    for (uint8_t a = 0x20; a < 0x40; a++) {
+        if (a > 0x27 && a < 0x38) continue;
+        if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(a << 1), 3, 10) == HAL_OK) {
+            LCD_SetAddress(a); lcd_ok = 1;
+            printf("LCD at 0x%02X\r\n", a);
+            return;
+        }
+    }
+    printf("LCD not found (check SDA PB9, SCL PB8, 5V)\r\n");
+}
+
+void Board_Init(void)
+{
+    HAL_TIM_Base_Start(&htim5);                       // 1 us 카운터 (초음파)
+    __HAL_TIM_SET_PRESCALER(&htim3, 19);              // PWM 20 kHz → 5 kHz (L298N은 느려서 높은 주파수에서 힘이 빠짐)
+    HAL_TIM_GenerateEvent(&htim3, TIM_EVENTSOURCE_UPDATE);   // 새 분주비 바로 적용
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_3);         // ENA
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4);         // ENB
+    HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);   // 왼 엔코더
+    HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL);   // 오른 엔코더
+    Motor_Off();
+    HAL_TIM_Base_Start_IT(&htim2);                    // 1 ms 틱 (마지막에 시작)
+    HAL_Delay(100);                                   // LCD 전원 안정화
+    lcd_find();
+    if (lcd_ok) { LCD_Init(&hi2c1); LCD_BacklightOn(); }
+}

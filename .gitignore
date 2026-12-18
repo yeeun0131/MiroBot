@@ -1,0 +1,15 @@
+# STM32CubeIDE build output
+Debug/
+Release/
+*.o
+*.d
+*.su
+*.cyclo
+*.elf
+*.map
+*.list
+
+# IDE / local backups
+*.bak
+_backup_before_maze_run/
+.metadata/
