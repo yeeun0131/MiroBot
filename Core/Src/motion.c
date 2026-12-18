@@ -58,7 +58,7 @@ static float lateral_error(uint8_t *ok)
 
 static void wall_update(void)
 {
-    // 새 측정값이 들어왔을 때만 계산 (센서당 약 120 ms)
+    // 새 측정값이 들어왔을 때만 계산 (센서당 약 180 ms)
     uint32_t sl = Sonar_Seq(SONAR_L), sr = Sonar_Seq(SONAR_R);
     if (sl == m.seq_l && sr == m.seq_r) return;
     m.seq_l = sl; m.seq_r = sr;

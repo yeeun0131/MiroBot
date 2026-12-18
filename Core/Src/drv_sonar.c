@@ -1,6 +1,6 @@
 /*
  * drv_sonar.c — 1층: HC-SR04 3개 (TRIG PC0/PC1/PC2, ECHO PA10/PB4/PB5 EXTI 양쪽 엣지)
- * 1 ms 틱 안에서 SONAR_GAP_MS 마다 다음 센서를 쏨 → 센서 하나당 약 3 x 40 = 120 ms마다 새 값
+ * 1 ms 틱 안에서 SONAR_GAP_MS 마다 다음 센서를 쏨 → 센서 하나당 약 3 x 60 = 180 ms마다 새 값 (SONAR_GAP_MS 60 기준)
  * 거리 = 에코 폭(us) / 5.8  (mm)
  */
 #include "main.h"

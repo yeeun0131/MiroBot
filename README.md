@@ -37,7 +37,7 @@ HTML 파일은 GitHub에서 누르면 코드로 보인다 → **Download raw fil
 | 앱 | `maze_run.c` | 메뉴, 보정 화면, 칸마다 벽 읽기 → 두뇌에 묻기 → 동작 실행 |
 | 3층 미로 두뇌 | `maze.c`, `maze_app.c` | 플러드필, 탐색 → 복귀 → 최단주행 단계 관리 (HAL 없음) |
 | 2층 동작 제어 | `motion.c` | 한 칸 전진, 제자리 회전, 옆벽 보고 가운데 맞추기 (사다리꼴 속도 + 위치 PD) |
-| 1층 드라이버 | `drv_board.c`, `drv_motor.c`, `drv_encoder.c`, `drv_sonar.c`, `lcd.c` | 1 ms 틱, 모터 PWM, 엔코더, 초음파, 버튼, LCD, UART printf |
+| 1층 드라이버 | `drv_board.c`, `drv_motor.c`, `drv_encoder.c`, `drv_sonar.c`, `drv_lcd.c` | 1 ms 틱, 모터 PWM, 엔코더, 초음파, 버튼, LCD, UART printf |
 
 `main.c` 는 `HwTest_Init()` / `HwTest_Loop()` 만 부르고, `hw_test.c` 가 미로 앱으로 연결한다.
 

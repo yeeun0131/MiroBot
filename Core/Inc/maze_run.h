@@ -4,7 +4,7 @@
  *   층 구조
  *     3층 미로 두뇌 : maze.c, maze_app.c   (플러드필, 탐색→복귀→최단. HAL 없음, PC 시뮬과 같은 코드)
  *     2층 동작 제어 : motion.c             (한 칸 전진, 제자리 회전, 벽 가운데 맞추기)
- *     1층 드라이버  : drv_*.c, lcd.c       (모터, 엔코더, 초음파, 버튼, LCD, UART)
+ *     1층 드라이버  : drv_*.c              (모터, 엔코더, 초음파, 버튼, LCD, UART)
  *     앱            : maze_run.c           (칸마다: 벽 읽기 → 두뇌에 묻기 → 동작 실행)
  *
  * main.c 는 그대로: HwTest_Init() / HwTest_Loop() 가 이 앱을 부름 (hw_test.c)
