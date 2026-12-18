@@ -416,9 +416,41 @@ def do_maze_pose(name, r, mt, ct, out):
         _, cr, _ = r["maze_run"]
         for s_, p_ in zip(cr["step"], np.char.lower(cr["phase"].astype(str))):
             phase_of[int(s_)] = p_
-    ph = np.array([phase_of.get(int(s_), "?") for s_ in ct["step"]])
+    # 기록에 없는 step (도착 뒤 멈춘 구간 등) 은 바로 앞 step 의 단계로
+    ph, last = [], "?"
+    for s_ in ct["step"]:
+        last = phase_of.get(int(s_), last)
+        ph.append(last)
+    ph = np.array(ph)
+    raw_bx, raw_by, raw_deg = bx.copy(), by.copy(), np.mod(ct["heading_x10"] / 10, 360)
+
+    # ---- 격자 보정: 칸마다 멈췄을 때의 칸/방향은 maze_run 으로 정확히 앎
+    #  → 이동 시작 때 몸통 = 그 칸 가운데, 방향 = 그 방위로 맞추고, 엔코더는 이동 한 번 안에서만 적분
+    gx, gy, gdeg = bx.copy(), by.copy(), raw_deg.copy()
+    if "maze_run" in r:
+        _, cr, _ = r["maze_run"]
+        HD = {"N": 90.0, "E": 0.0, "S": 270.0, "W": 180.0}
+        start = {int(s_): ((x_ + 0.5) * cell, (y_ + 0.5) * cell, HD.get(str(h_), np.nan))
+                 for s_, x_, y_, h_ in zip(cr["step"], cr["x"], cr["y"], cr["heading"])}
+        steps = ct["step"].astype(int)
+        anchor = None
+        for i in range(len(steps)):
+            if i == 0 or steps[i] != steps[i - 1]:
+                if steps[i] in start and not np.isnan(start[steps[i]][2]):
+                    a = i - 1 if i > 0 else i        # 바로 앞 표본 = 멈춰서 센서 읽던 때
+                    cx0, cy0, h0 = start[steps[i]]
+                    anchor = (bx[a], by[a], th[a], cx0, cy0, np.radians(h0))
+            if anchor is None:
+                continue
+            ax0, ay0, t0, cx0, cy0, h0 = anchor
+            d = h0 - t0
+            dx, dy = bx[i] - ax0, by[i] - ay0
+            gx[i] = cx0 + dx * np.cos(d) - dy * np.sin(d)
+            gy[i] = cy0 + dx * np.sin(d) + dy * np.cos(d)
+            gdeg[i] = np.mod(np.degrees(th[i] + d), 360)
+    bx, by = gx, gy
     # 옆벽으로 본 좌우 위치 (곧게 갈 때만): 오른쪽으로 벗어난 양 e
-    deg = np.mod(ct["heading_x10"] / 10, 360)
+    deg = gdeg
     card = np.round(deg / 90) % 4                    # 0 동, 1 북, 2 서, 3 남
     straight = np.abs(((deg - card * 90 + 180) % 360) - 180) < 8
     L, R = ct["l_mm"], ct["r_mm"]
@@ -443,15 +475,16 @@ def do_maze_pose(name, r, mt, ct, out):
                                          "s": (x, y, x + 1, y), "w": (x, y, x, y + 1)}.items():
                 if cm[f"wall_{d}"][j]:
                     ax.plot([x0 * cell, x1 * cell], [y0 * cell, y1 * cell], "k-", lw=4, solid_capstyle="round")
-    W = int(max(4, np.ceil(bx.max() / cell))); H = int(max(4, np.ceil(by.max() / cell)))
+    W = int(max(4, np.ceil(max(bx.max(), raw_bx.max()) / cell))); H = int(max(4, np.ceil(max(by.max(), raw_by.max()) / cell)))
     for i in range(W):
         for j in range(H):
             ax.plot((i + 0.5) * cell, (j + 0.5) * cell, "+", color="0.6", ms=6)
+    ax.plot(raw_bx, raw_by, "--", color="0.55", lw=0.9, label="raw odometry (no correction)")
     for p_, col in list(PHASE_COL.items()) + [("?", "0.5")]:
         m = ph == p_
         if m.any():
-            ax.plot(np.where(m, bx, np.nan), np.where(m, by, np.nan), "-", color=col, lw=1.5, label=f"{p_} (odometry)")
-    ax.plot(kx[ok], ky[ok], ".", color="m", ms=3, label="side-wall corrected")
+            ax.plot(np.where(m, bx, np.nan), np.where(m, by, np.nan), "-", color=col, lw=1.8, label=f"{p_} (grid-corrected)")
+    ax.plot(kx[ok], ky[ok], ".", color="m", ms=3, label="side-wall sonar")
     ax.set_aspect("equal"); ax.set_xlim(-10, W * cell + 10); ax.set_ylim(-10, H * cell + 10)
     ax.set_xlabel("x (mm)"); ax.set_ylabel("y (mm)"); ax.grid(alpha=0.2)
     ax.legend(loc="upper left", bbox_to_anchor=(1, 1), fontsize=8)
@@ -459,7 +492,7 @@ def do_maze_pose(name, r, mt, ct, out):
     save(fig, out, f"{name}_path")
 
     # 표: 좌우 위치 (옆벽 보이는 직진 구간), 끝 위치/방향 오차
-    md("", f"**{name} 추정 위치** (엔코더 추측항법 + 옆벽 초음파. 정답 측정 없음 → 추정값)", "")
+    md("", f"**{name} 추정 위치** (엔코더 추측항법 + 옆벽 초음파, 칸마다 격자 보정. 정답 측정 없음 → 추정값)", "")
     if ok.any():
         md(f"- 직진 중 통로 가운데에서 좌우로 벗어난 양 (옆벽 초음파): 평균 {np.nanmean(e):+.1f} mm, "
            f"|평균| {np.nanmean(np.abs(e)):.1f} mm, 최대 {np.nanmax(np.abs(e)):.1f} mm (+ = 오른쪽, {ok.sum()}개 표본)")
@@ -468,9 +501,19 @@ def do_maze_pose(name, r, mt, ct, out):
         if len(cr.get("to_x", [])):
             fx, fy = (cr["to_x"][-1] + 0.5) * cell, (cr["to_y"][-1] + 0.5) * cell
             hd = {"N": 90, "E": 0, "S": 270, "W": 180}.get(str(cr["to_heading"][-1]), np.nan)
-            dh = ((deg[-1] - hd + 180) % 360) - 180
-            md(f"- 끝 위치: 엔코더 추정 ({bx[-1]:.0f}, {by[-1]:.0f}) mm vs 도착 칸 가운데 ({fx:.0f}, {fy:.0f}) "
-               f"→ 차이 {math.hypot(bx[-1] - fx, by[-1] - fy):.0f} mm, 방향 차이 {dh:+.1f}°")
+            for lab, X, Y, D in [("엔코더만 (보정 없음)", raw_bx, raw_by, raw_deg), ("격자 보정", bx, by, deg)]:
+                dh = ((D[-1] - hd + 180) % 360) - 180
+                md(f"- 끝 위치, {lab}: ({X[-1]:.0f}, {Y[-1]:.0f}) mm vs 도착 칸 가운데 ({fx:.0f}, {fy:.0f}) "
+                   f"→ 차이 {math.hypot(X[-1] - fx, Y[-1] - fy):.0f} mm, 방향 차이 {dh:+.1f}°")
+        # 회전 틱으로 본 실효 바퀴 간격 (회전이 정확히 90°였다고 가정할 때)
+        t = np.nonzero(cr["turn_deg"] != 0)[0]
+        if len(t):
+            mm_run = r["maze_run"][0]
+            k = cpm(mm_run); track = float(mm_run.get("track_mm_x10", 1340)) / 10
+            per90 = (np.abs(cr["turn_enc_l"][t]) + np.abs(cr["turn_enc_r"][t])) / 2 / (np.abs(cr["turn_deg"][t]) / 90)
+            th90 = math.pi * track / 4 * k
+            md(f"- 90° 회전 평균 {per90.mean():.0f} 틱 (이론 {th90:.0f}) → 실제로 90°씩 돌았다면 실효 바퀴 간격 "
+               f"≈ {track * per90.mean() / th90:.1f} mm (설정 {track:.0f}). CAL TURN 4x90 으로 확인 필요")
     md("")
 
 
