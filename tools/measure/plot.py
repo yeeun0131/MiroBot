@@ -399,6 +399,78 @@ def do_maze(groups, out):
                     a_.grid(alpha=0.3); a_.legend(fontsize=8)
                 ax[0].set_title(f"{name}: control during the run (every {mt.get('period_ms')} ms)")
                 save(fig, out, f"{name}_trace")
+            if "x_mm" in ct and len(ct["x_mm"]):
+                do_maze_pose(name, r, mt, ct, out)
+    md("")
+
+
+def do_maze_pose(name, r, mt, ct, out):
+    """추정 위치: 엔코더 추측항법(바퀴축) → 몸통 가운데, 옆벽 초음파로 좌우 위치 보정. 정답(카메라 등) 없음 = 추정값"""
+    cell = float(mt.get("cell_mm", 250)); piv = float(mt.get("pivot_fwd_mm_x10", 360)) / 10
+    use = float(mt.get("side_use_mm", 130)); sc = float(mt.get("side_center_mm", 72))
+    th = np.radians(ct["heading_x10"] / 10)
+    bx = ct["x_mm"] + piv * np.cos(th); by = ct["y_mm"] + piv * np.sin(th)       # 몸통 가운데
+    # 단계별 색: maze_run 의 step → phase
+    phase_of = {}
+    if "maze_run" in r:
+        _, cr, _ = r["maze_run"]
+        for s_, p_ in zip(cr["step"], np.char.lower(cr["phase"].astype(str))):
+            phase_of[int(s_)] = p_
+    ph = np.array([phase_of.get(int(s_), "?") for s_ in ct["step"]])
+    # 옆벽으로 본 좌우 위치 (곧게 갈 때만): 오른쪽으로 벗어난 양 e
+    deg = np.mod(ct["heading_x10"] / 10, 360)
+    card = np.round(deg / 90) % 4                    # 0 동, 1 북, 2 서, 3 남
+    straight = np.abs(((deg - card * 90 + 180) % 360) - 180) < 8
+    L, R = ct["l_mm"], ct["r_mm"]
+    hl, hr = (L > 0) & (L < use), (R > 0) & (R < use)
+    e = np.full(len(L), np.nan)
+    e = np.where(hl & hr, (L - R) / 2, e)
+    e = np.where(hl & ~hr, L - sc, e)
+    e = np.where(~hl & hr, sc - R, e)
+    e = np.where(straight, e, np.nan)
+    cx = (np.floor(bx / cell) + 0.5) * cell; cy = (np.floor(by / cell) + 0.5) * cell
+    # 오른쪽 방향: 북→+x, 동→-y, 남→-x, 서→+y
+    rx = np.select([card == 1, card == 3], [1.0, -1.0], 0.0); ry = np.select([card == 0, card == 2], [-1.0, 1.0], 0.0)
+    kx = np.where(np.abs(rx) > 0, cx + rx * e, bx); ky = np.where(np.abs(ry) > 0, cy + ry * e, by)
+    ok = ~np.isnan(e)
+
+    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    if "maze_map" in r:
+        _, cm, _ = r["maze_map"]
+        for j in range(len(cm["x"])):
+            x, y = cm["x"][j], cm["y"][j]
+            for d, (x0, y0, x1, y1) in {"n": (x, y + 1, x + 1, y + 1), "e": (x + 1, y, x + 1, y + 1),
+                                         "s": (x, y, x + 1, y), "w": (x, y, x, y + 1)}.items():
+                if cm[f"wall_{d}"][j]:
+                    ax.plot([x0 * cell, x1 * cell], [y0 * cell, y1 * cell], "k-", lw=4, solid_capstyle="round")
+    W = int(max(4, np.ceil(bx.max() / cell))); H = int(max(4, np.ceil(by.max() / cell)))
+    for i in range(W):
+        for j in range(H):
+            ax.plot((i + 0.5) * cell, (j + 0.5) * cell, "+", color="0.6", ms=6)
+    for p_, col in list(PHASE_COL.items()) + [("?", "0.5")]:
+        m = ph == p_
+        if m.any():
+            ax.plot(np.where(m, bx, np.nan), np.where(m, by, np.nan), "-", color=col, lw=1.5, label=f"{p_} (odometry)")
+    ax.plot(kx[ok], ky[ok], ".", color="m", ms=3, label="side-wall corrected")
+    ax.set_aspect("equal"); ax.set_xlim(-10, W * cell + 10); ax.set_ylim(-10, H * cell + 10)
+    ax.set_xlabel("x (mm)"); ax.set_ylabel("y (mm)"); ax.grid(alpha=0.2)
+    ax.legend(loc="upper left", bbox_to_anchor=(1, 1), fontsize=8)
+    ax.set_title(f"{name}: estimated body-centre path (+ = cell centre)")
+    save(fig, out, f"{name}_path")
+
+    # 표: 좌우 위치 (옆벽 보이는 직진 구간), 끝 위치/방향 오차
+    md("", f"**{name} 추정 위치** (엔코더 추측항법 + 옆벽 초음파. 정답 측정 없음 → 추정값)", "")
+    if ok.any():
+        md(f"- 직진 중 통로 가운데에서 좌우로 벗어난 양 (옆벽 초음파): 평균 {np.nanmean(e):+.1f} mm, "
+           f"|평균| {np.nanmean(np.abs(e)):.1f} mm, 최대 {np.nanmax(np.abs(e)):.1f} mm (+ = 오른쪽, {ok.sum()}개 표본)")
+    if "maze_run" in r:
+        _, cr, _ = r["maze_run"]
+        if len(cr.get("to_x", [])):
+            fx, fy = (cr["to_x"][-1] + 0.5) * cell, (cr["to_y"][-1] + 0.5) * cell
+            hd = {"N": 90, "E": 0, "S": 270, "W": 180}.get(str(cr["to_heading"][-1]), np.nan)
+            dh = ((deg[-1] - hd + 180) % 360) - 180
+            md(f"- 끝 위치: 엔코더 추정 ({bx[-1]:.0f}, {by[-1]:.0f}) mm vs 도착 칸 가운데 ({fx:.0f}, {fy:.0f}) "
+               f"→ 차이 {math.hypot(bx[-1] - fx, by[-1] - fy):.0f} mm, 방향 차이 {dh:+.1f}°")
     md("")
 
 

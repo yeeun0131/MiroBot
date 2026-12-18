@@ -51,21 +51,41 @@ static struct {
     int32_t  turn_l, turn_r;         // 회전하는 동안만 바퀴 틱
     uint16_t turns, errors;
     const char *result;
-    uint8_t  open;                    // 블록 열려 있음 (아직 #END 안 씀)
+    uint8_t  open, odo_ok;                    // 블록 열려 있음 (아직 #END 안 씀)
     uint8_t  tx, ty, th;              // 동작 끝난 칸/방향
     uint32_t t_explore;               // 탐색+복귀 끝난 시각 (ms, 시작 기준)
 } lg;
 
-/* 주행 중 제어 기록: 제어 주기(2 ms)마다 오차 통계, 50 ms 마다 한 줄을 RAM 버퍼에 (플래시는 끝나고 씀) */
-#define TR_EVERY 25                      // 2 ms x 25 = 50 ms
-#define TR_COLS  6                       // t_10ms, step, err_l_x10, err_r_x10, duty_l, duty_r
+/* 주행 중 기록 (RAM 버퍼, 플래시는 멈춘 뒤/끝난 뒤 씀)
+ *  - 제어 주기(2 ms)마다: 오차 통계 + 엔코더 추측항법(odometry)으로 바퀴축 가운데 위치 x, y, 방향
+ *  - 100 ms 마다 한 줄: 시간, 단계, 위치/방향, 초음파 F/L/R(필터 값), 오차, duty
+ *  위치는 "추정값": 바퀴가 미끄러지면 오차가 쌓임. 초음파(센서당 180 ms 갱신)로 PC 에서 보정해 봄 */
+#define TR_EVERY 50                      // 2 ms x 50 = 100 ms  (버퍼 24000 / 12칸 = 2000줄 = 200초)
+#define TR_COLS  12
 static struct {
     int16_t *buf; int cap, n; uint8_t div, full;
     float   emax, esq; uint32_t ecnt;    // |오차| 최대, 제곱합, 개수 (양쪽 바퀴)
+    float   x, y, th;                    // 바퀴축 가운데 (mm, 미로 좌표: 출발 칸 왼아래 모서리 = 0,0, 북 = +y), 방향 rad (북 = π/2)
+    int32_t el, er;                      // 지난 엔코더
 } tr;
 static int16_t clip16(float x) { return (int16_t)(x > 32767.f ? 32767 : (x < -32768.f ? -32768 : x)); }
-static void trace_probe(const MotionSample *s)      // 1 ms 인터럽트 안
+static void odo_reset(void)              // 출발: 몸통 가운데가 출발 칸 가운데, 북쪽
 {
+    tr.th = 1.5707963f;
+    tr.x = CELL_MM / 2.0f;
+    tr.y = CELL_MM / 2.0f - PIVOT_FWD_MM;
+    tr.el = Encoder_L(); tr.er = Encoder_R();
+}
+static void trace_probe(const MotionSample *s)      // 1 ms 인터럽트 안 (제어 계산 직후)
+{
+    // 추측항법: 바퀴 이동 → 앞으로 ds, 회전 dth
+    int32_t el = Encoder_L(), er = Encoder_R();
+    float dl = (el - tr.el) / ENC_COUNTS_PER_MM, dr = (er - tr.er) / ENC_COUNTS_PER_MM;
+    tr.el = el; tr.er = er;
+    float ds = (dl + dr) * 0.5f, dth = (dr - dl) / TRACK_MM;
+    float tm = tr.th + dth * 0.5f;
+    tr.x += ds * cosf(tm); tr.y += ds * sinf(tm); tr.th += dth;
+
     for (int w = 0; w < 2; w++) {
         float e = s->ref[w] - s->pos[w];
         float a = e < 0 ? -e : e;
@@ -76,12 +96,18 @@ static void trace_probe(const MotionSample *s)      // 1 ms 인터럽트 안
     tr.div = 0;
     if (tr.n + TR_COLS > tr.cap) { tr.full = 1; return; }
     int16_t *p = tr.buf + tr.n;
-    p[0] = clip16((Board_Ms() - lg.t0) / 10.0f);
-    p[1] = (int16_t)lg.step;
-    p[2] = clip16((s->ref[0] - s->pos[0]) * 10.0f);
-    p[3] = clip16((s->ref[1] - s->pos[1]) * 10.0f);
-    p[4] = (int16_t)s->duty[0];
-    p[5] = (int16_t)s->duty[1];
+    p[0]  = clip16((Board_Ms() - lg.t0) / 10.0f);
+    p[1]  = (int16_t)lg.step;
+    p[2]  = clip16(tr.x);
+    p[3]  = clip16(tr.y);
+    p[4]  = clip16(tr.th * 572.957795f);          // 도 x10 (북 = 900), 감기지 않게 그대로
+    p[5]  = (int16_t)Sonar_Mm(SONAR_F);
+    p[6]  = (int16_t)Sonar_Mm(SONAR_L);
+    p[7]  = (int16_t)Sonar_Mm(SONAR_R);
+    p[8]  = clip16((s->ref[0] - s->pos[0]) * 10.0f);
+    p[9]  = clip16((s->ref[1] - s->pos[1]) * 10.0f);
+    p[10] = (int16_t)s->duty[0];
+    p[11] = (int16_t)s->duty[1];
     tr.n += TR_COLS;
 }
 
@@ -315,8 +341,11 @@ static void lg_begin(const char *part)
     mlog("#pivot_fwd_mm_x10=%d\r\n#turn_front_clear_mm=%d\r\n#front_stop_mm=%d\r\n#wall_mm=%d\r\n#v_explore=%d\r\n#v_fast=%d\r\n",
          (int)(PIVOT_FWD_MM * 10), (int)TURN_FRONT_CLEAR_MM, FRONT_STOP_MM, WALL_MM, (int)V_EXPLORE, (int)V_FAST);
     mlog("step,phase,t_ms,x,y,heading,f_mm,l_mm,r_mm,walls_flr,action,cells,turn_deg,turn_fwd_mm,turn_enc_l,turn_enc_r,enc_l,enc_r,move_ms,to_x,to_y,to_heading,result\r\n");
+    float ox = tr.x, oy = tr.y, oth = tr.th;          // 위치는 이어감 (탐색 → 최단)
     memset(&tr, 0, sizeof tr);
     tr.buf = Measure_Buffer(&tr.cap);
+    if (lg.odo_ok) { tr.x = ox; tr.y = oy; tr.th = oth; tr.el = Encoder_L(); tr.er = Encoder_R(); }
+    else           { odo_reset(); lg.odo_ok = 1; }
     Board_IsrStatsReset(); Motion_CtrlStatsReset();
     Motion_SetProbe(trace_probe);
 }
@@ -354,11 +383,15 @@ static void lg_finish(const char *part)
     mlog("#END\r\n");
 
     // 제어 기록 (50 ms 마다): 바퀴 위치 오차, duty
-    mlog("#BEGIN maze_trace\r\n#part=%s\r\n#ms=%lu\r\n#period_ms=%d\r\n#truncated=%d\r\nt_ms,step,err_l_x10,err_r_x10,duty_l,duty_r\r\n",
-         part, (unsigned long)lg.t0, TR_EVERY * CTRL_DT_MS, tr.full);
+    mlog("#BEGIN maze_trace\r\n#part=%s\r\n#ms=%lu\r\n#period_ms=%d\r\n#truncated=%d\r\n#cell_mm=%d\r\n#pivot_fwd_mm_x10=%d\r\n"
+         "#side_use_mm=%d\r\n#side_center_mm=%d\r\n#wall_mm=%d\r\n"
+         "t_ms,step,x_mm,y_mm,heading_x10,f_mm,l_mm,r_mm,err_l_x10,err_r_x10,duty_l,duty_r\r\n",
+         part, (unsigned long)lg.t0, TR_EVERY * CTRL_DT_MS, tr.full, (int)CELL_MM, (int)(PIVOT_FWD_MM * 10),
+         SIDE_USE_MM, Motion_SideCenter(), WALL_MM);
     for (int i = 0; i + TR_COLS <= tr.n; i += TR_COLS) {
         int16_t *p = tr.buf + i;
-        mlog("%ld,%d,%d,%d,%d,%d\r\n", (long)p[0] * 10, p[1], p[2], p[3], p[4], p[5]);
+        mlog("%ld,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n", (long)p[0] * 10, p[1], p[2], p[3], p[4],
+             p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
     }
     mlog("#END\r\n");
     if (FlashLog_Full()) { Lcd_Line(1, "LOG FULL"); printf("#LOG FULL\r\n"); }
@@ -368,6 +401,7 @@ static const char *lg_part = "explore";
 static void run_maze(void)
 {
     memset(&lg, 0, sizeof lg);
+    memset(&tr, 0, sizeof tr);
     lg.t0 = Board_Ms(); lg.phase = "?";
     if (FlashLog_Full()) printf("(flash log full: this run is not saved. MEASURE > LOG CLEAR)\r\n");
     lg_part = "explore";

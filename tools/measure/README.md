@@ -45,7 +45,10 @@ ST-LINK 가상 COM 포트 번호는 장치 관리자 → 포트(COM & LPT) → `
   - 끝에 요약 `#result #total_ms #explore_return_ms #explore_cells #return_cells #fast_cells #turns #motion_errors`
     + 주행 전체 `#isr_avg_ns #isr_max_ns #ctrl_avg_ns #ctrl_max_ns` (실행 시간), `#err_max_mm_x10 #err_rms_mm_x10` (바퀴 위치 오차)
 - `maze_map` — 끝났을 때 로봇이 알아낸 벽 지도. 칸마다 `x,y,wall_n/e/s/w,known_n/e/s/w,visited`
-- `maze_trace` — 50 ms 마다 `t_ms,step,err_l_x10,err_r_x10,duty_l,duty_r` (약 200초까지, 넘으면 `#truncated=1`)
+- `maze_trace` — 100 ms 마다 `t_ms,step,x_mm,y_mm,heading_x10,f_mm,l_mm,r_mm,err_l_x10,err_r_x10,duty_l,duty_r` (탐색/최단 각각 200초까지, 넘으면 `#truncated=1`)
+  - x, y, heading = **추정 위치** (바퀴축 가운데, 미로 좌표 mm: 출발 칸 왼아래 모서리 0,0, 북 +y). 2 ms 마다 엔코더로 적분(추측항법) → 바퀴가 미끄러지면 오차가 쌓임
+  - f/l/r = 초음파(필터 값, 센서당 180 ms 갱신). plot.py 가 옆벽 값으로 통로 가운데 기준 좌우 위치를 보정해서 같이 그림
+  - 카메라 같은 정답 측정이 없으니 "추정 경로"로 표기할 것
 - 한 번 주행에 약 10~70 KB (주행 시간에 따라)
 - plot.py: 세 블록을 `#ms` 로 짝지어 주행마다 `maze_N_map.png` (찾은 벽 + 탐색/복귀/최단 경로, o = 회전), `maze_N_trace.png` (오차/duty), summary.md 에 요약표·회전표
 ## 측정 메뉴
