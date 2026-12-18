@@ -36,6 +36,17 @@ ST-LINK 가상 COM 포트 번호는 장치 관리자 → 포트(COM & LPT) → `
 - 저장 위치: 섹터 5~7 (0x08020000~). 링커 스크립트에서 코드를 앞 128 KB 로 막아 둠 (넘으면 빌드 실패). dev 를 올려도 이 영역은 지워지지 않음*
 
 \* STM32CubeProgrammer/CubeIDE 로 올릴 때 "Full chip erase" 를 켜면 같이 지워짐
+## RUN MAZE 주행 기록 (자동 저장)
+메인 메뉴 `RUN MAZE` 를 돌리면 끝날 때 플래시 로그에 블록 3개가 저장된다 (UART 실시간 출력은 예전 그대로). `LOG DUMP` 로 꺼냄.
+- `maze_run` — 동작 하나에 한 줄 (로봇이 멈춘 뒤 기록)
+  `step,phase,t_ms,x,y,heading,f_mm,l_mm,r_mm,walls_flr,action,cells,turn_deg,turn_fwd_mm,turn_enc_l,turn_enc_r,enc_l,enc_r,move_ms,to_x,to_y,to_heading,result`
+  - 이동 경로 = (x,y) → (to_x,to_y), 벽 판정 = walls_flr (앞 4 + 왼 2 + 오 1), 센서 값 f/l/r_mm
+  - 회전 기록 = turn_deg, 회전 전 전진 turn_fwd_mm, 회전하는 동안 바퀴 틱 turn_enc_l/r
+  - 끝에 요약 `#result #total_ms #explore_return_ms #explore_cells #return_cells #fast_cells #turns #motion_errors`
+    + 주행 전체 `#isr_avg_ns #isr_max_ns #ctrl_avg_ns #ctrl_max_ns` (실행 시간), `#err_max_mm_x10 #err_rms_mm_x10` (바퀴 위치 오차)
+- `maze_map` — 끝났을 때 로봇이 알아낸 벽 지도. 칸마다 `x,y,wall_n/e/s/w,known_n/e/s/w,visited`
+- `maze_trace` — 50 ms 마다 `t_ms,step,err_l_x10,err_r_x10,duty_l,duty_r` (약 200초까지, 넘으면 `#truncated=1`)
+- 한 번 주행에 약 10~70 KB (주행 시간에 따라). plot.py 그래프는 아직 없음 (CSV 로는 저장됨)
 ## 측정 메뉴
 | 메뉴 | 놓는 곳 | 하는 일 | 결과 |
 |---|---|---|---|

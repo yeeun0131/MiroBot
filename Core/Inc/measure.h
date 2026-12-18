@@ -8,6 +8,8 @@
 #ifndef MEASURE_H_
 #define MEASURE_H_
 
+#include <stdint.h>
 void Measure_Menu(void);
+int16_t *Measure_Buffer(int *n);   // 측정 기록 버퍼 (int16 n 개). RUN MAZE 제어 기록도 같이 씀
 
 #endif /* MEASURE_H_ */

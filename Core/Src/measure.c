@@ -44,6 +44,8 @@ static int16_t buf[BUF_N];
 static volatile int buf_i, buf_max, buf_stride;
 static volatile uint32_t buf_t0;
 
+int16_t *Measure_Buffer(int *n) { *n = BUF_N; return buf; }
+
 /* ---------------- 도우미 ---------------- */
 static int16_t s16(float x) { return (int16_t)(x > 32767.f ? 32767 : (x < -32768.f ? -32768 : x)); }
 static int16_t x10(float x) { return s16(x * 10.0f + (x >= 0 ? 0.5f : -0.5f)); }

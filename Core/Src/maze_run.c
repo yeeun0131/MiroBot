@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <math.h>
 
 static const char *menu[] = {
     "RUN MAZE", "SENSOR VIEW", "CAL PUSH 25cm", "CAL TURN 4x90",
@@ -46,10 +47,41 @@ static struct {
     int      f, l, r;                // 센서 mm (최단주행은 -1)
     uint8_t  walls;                  // 벽 F=4 L=2 R=1
     int      fwd;                    // 회전 전에 실제로 앞으로 간 mm (회전 없으면 -1)
+    int      turn_deg;               // 회전 각도 (+ 왼쪽, 없으면 0)
+    int32_t  turn_l, turn_r;         // 회전하는 동안만 바퀴 틱
     uint16_t turns, errors;
     const char *result;
     uint32_t t_explore;               // 탐색+복귀 끝난 시각 (ms, 시작 기준)
 } lg;
+
+/* 주행 중 제어 기록: 제어 주기(2 ms)마다 오차 통계, 50 ms 마다 한 줄을 RAM 버퍼에 (플래시는 끝나고 씀) */
+#define TR_EVERY 25                      // 2 ms x 25 = 50 ms
+#define TR_COLS  6                       // t_10ms, step, err_l_x10, err_r_x10, duty_l, duty_r
+static struct {
+    int16_t *buf; int cap, n; uint8_t div, full;
+    float   emax, esq; uint32_t ecnt;    // |오차| 최대, 제곱합, 개수 (양쪽 바퀴)
+} tr;
+static int16_t clip16(float x) { return (int16_t)(x > 32767.f ? 32767 : (x < -32768.f ? -32768 : x)); }
+static void trace_probe(const MotionSample *s)      // 1 ms 인터럽트 안
+{
+    for (int w = 0; w < 2; w++) {
+        float e = s->ref[w] - s->pos[w];
+        float a = e < 0 ? -e : e;
+        if (a > tr.emax) tr.emax = a;
+        tr.esq += e * e; tr.ecnt++;
+    }
+    if (++tr.div < TR_EVERY) return;
+    tr.div = 0;
+    if (tr.n + TR_COLS > tr.cap) { tr.full = 1; return; }
+    int16_t *p = tr.buf + tr.n;
+    p[0] = clip16((Board_Ms() - lg.t0) / 10.0f);
+    p[1] = (int16_t)lg.step;
+    p[2] = clip16((s->ref[0] - s->pos[0]) * 10.0f);
+    p[3] = clip16((s->ref[1] - s->pos[1]) * 10.0f);
+    p[4] = (int16_t)s->duty[0];
+    p[5] = (int16_t)s->duty[1];
+    tr.n += TR_COLS;
+}
 
 static void mlog(const char *fmt, ...)
 {
@@ -64,10 +96,12 @@ static void mlog(const char *fmt, ...)
 static void mlog_row(MazeRel a, int cells, int32_t el, int32_t er, uint32_t ms, int res)
 {
     static const char *rn[] = { "ok", "stopped", "motion_error" };
-    mlog("%u,%s,%lu,%u,%u,%c,%d,%d,%d,%u,%s,%d,%d,%ld,%ld,%lu,%s\r\n",
+    mlog("%u,%s,%lu,%u,%u,%c,%d,%d,%d,%u,%s,%d,%d,%d,%ld,%ld,%ld,%ld,%lu,%u,%u,%c,%s\r\n",
          lg.step++, lg.phase, (unsigned long)(Board_Ms() - lg.t0), lg.x, lg.y, "NESW"[lg.heading & 3],
-         lg.f, lg.l, lg.r, lg.walls, a <= REL_STUCK ? act_name_short(a) : "?", cells, lg.fwd,
-         (long)el, (long)er, (unsigned long)ms, rn[res == OK ? 0 : (res == USER_STOP ? 1 : 2)]);
+         lg.f, lg.l, lg.r, lg.walls, a <= REL_STUCK ? act_name_short(a) : "?", cells,
+         lg.turn_deg, lg.fwd, (long)lg.turn_l, (long)lg.turn_r,
+         (long)el, (long)er, (unsigned long)ms, mapp.x, mapp.y, "NESW"[mapp.heading & 3],
+         rn[res == OK ? 0 : (res == USER_STOP ? 1 : 2)]);
 }
 
 /* ================= 공통 도우미 ================= */
@@ -145,8 +179,11 @@ static int turn_body_start(float deg, float *fwd)
         Motion_Forward(*fwd, V_ALIGN, 0);
         if ((r = wait_motion()) != OK) return r;
     }
+    int32_t l0 = Encoder_L(), r0 = Encoder_R();
     Motion_Turn(deg, V_TURN);
-    if ((r = wait_motion()) != OK) return r;
+    r = wait_motion();
+    lg.turn_deg = (int)deg; lg.turn_l = Encoder_L() - l0; lg.turn_r = Encoder_R() - r0;
+    if (r != OK) return r;
     return pause_ms(80);
 }
 
@@ -170,7 +207,7 @@ static int do_move(MazeRel a, int cells, float v)
 {
     int32_t l0 = Encoder_L(), r0 = Encoder_R();
     uint32_t t0 = Board_Ms();
-    lg.fwd = -1;
+    lg.fwd = -1; lg.turn_deg = 0; lg.turn_l = lg.turn_r = 0;
     int r = do_move_inner(a, cells, v);
     if (r == MOTION_ERR) lg.errors++;
     Motor_Off();                                  // 멈춘 뒤에 플래시 기록 (주행 중 CPU 안 멈추게)
@@ -269,13 +306,48 @@ static void run_maze(void)
          "#v_explore=%d\r\n#v_fast=%d\r\n#ms=%lu\r\n",
          GOAL_X, GOAL_Y, (int)(ENC_COUNTS_PER_MM * 100), (int)(TRACK_MM * 10), (int)(PIVOT_FWD_MM * 10),
          (int)TURN_FRONT_CLEAR_MM, FRONT_STOP_MM, WALL_MM, (int)V_EXPLORE, (int)V_FAST, (unsigned long)lg.t0);
-    mlog("step,phase,t_ms,x,y,heading,f_mm,l_mm,r_mm,walls_flr,action,cells,turn_fwd_mm,enc_l,enc_r,move_ms,result\r\n");
+    mlog("step,phase,t_ms,x,y,heading,f_mm,l_mm,r_mm,walls_flr,action,cells,turn_deg,turn_fwd_mm,turn_enc_l,turn_enc_r,enc_l,enc_r,move_ms,to_x,to_y,to_heading,result\r\n");
+    memset(&tr, 0, sizeof tr);
+    tr.buf = Measure_Buffer(&tr.cap);
+    Board_IsrStatsReset(); Motion_CtrlStatsReset();
+    Motion_SetProbe(trace_probe);
     run_maze_inner();
+    Motion_SetProbe(0);
+    Motor_Off();
     uint32_t total = Board_Ms() - lg.t0;
+    LoopStats is, cs;
+    Board_IsrStats(&is); Motion_CtrlStats(&cs);
+    float erms = tr.ecnt ? sqrtf(tr.esq / tr.ecnt) : 0;
+    mlog("#isr_avg_ns=%lu\r\n#isr_max_ns=%lu\r\n#ctrl_avg_ns=%lu\r\n#ctrl_max_ns=%lu\r\n#err_max_mm_x10=%d\r\n#err_rms_mm_x10=%d\r\n",
+         (unsigned long)(is.n ? is.sum_cyc * 10 / is.n : 0), (unsigned long)(is.max_cyc * 10),
+         (unsigned long)(cs.n ? cs.sum_cyc * 10 / cs.n : 0), (unsigned long)(cs.max_cyc * 10),
+         (int)(tr.emax * 10), (int)(erms * 10));
     mlog("#result=%s\r\n#total_ms=%lu\r\n#explore_return_ms=%lu\r\n#explore_cells=%u\r\n#return_cells=%u\r\n"
-         "#fast_cells=%u\r\n#rounds=%u\r\n#turns=%u\r\n#motion_errors=%u\r\n#side_center_mm=%d\r\n#END\r\n",
+         "#fast_cells=%u\r\n#rounds=%u\r\n#turns=%u\r\n#motion_errors=%u\r\n#side_center_mm=%d\r\n",
          lg.result, (unsigned long)total, (unsigned long)lg.t_explore, mapp.moves[0], mapp.moves[1],
          mapp.moves[2], mapp.round, lg.turns, lg.errors, Motion_SideCenter());
+    mlog("#END\r\n");
+
+    // 벽 지도 (로봇이 알아낸 대로). 1 = 벽, known 0 이면 그 방향은 못 봄
+    mlog("#BEGIN maze_map\r\n#ms=%lu\r\n#goal_x=%d\r\n#goal_y=%d\r\nx,y,wall_n,wall_e,wall_s,wall_w,known_n,known_e,known_s,known_w,visited\r\n",
+         (unsigned long)lg.t0, GOAL_X, GOAL_Y);
+    for (int y = 0; y < MAZE_H; y++)
+        for (int x = 0; x < MAZE_W; x++) {
+            uint8_t w = maze.wall[x][y], k = maze.known[x][y];
+            mlog("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n", x, y,
+                 (w >> DIR_N) & 1, (w >> DIR_E) & 1, (w >> DIR_S) & 1, (w >> DIR_W) & 1,
+                 (k >> DIR_N) & 1, (k >> DIR_E) & 1, (k >> DIR_S) & 1, (k >> DIR_W) & 1, maze.visited[x][y] ? 1 : 0);
+        }
+    mlog("#END\r\n");
+
+    // 제어 기록 (50 ms 마다): 바퀴 위치 오차, duty
+    mlog("#BEGIN maze_trace\r\n#ms=%lu\r\n#period_ms=%d\r\n#truncated=%d\r\nt_ms,step,err_l_x10,err_r_x10,duty_l,duty_r\r\n",
+         (unsigned long)lg.t0, TR_EVERY * CTRL_DT_MS, tr.full);
+    for (int i = 0; i + TR_COLS <= tr.n; i += TR_COLS) {
+        int16_t *p = tr.buf + i;
+        mlog("%ld,%d,%d,%d,%d,%d\r\n", (long)p[0] * 10, p[1], p[2], p[3], p[4], p[5]);
+    }
+    mlog("#END\r\n");
     if (FlashLog_Full()) { Lcd_Line(1, "LOG FULL"); printf("#LOG FULL\r\n"); }
 }
 
