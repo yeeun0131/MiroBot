@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>미로 로봇 MZ-S 다이소 폼보드 2층 상자차</title>
+<meta name="claude:search" content="다이소 폼보드와 나무젓가락으로 만드는 2륜+캐스터 미로찾기 로봇의 3D 디자인 뷰어. 조립 모습, 분해도, 4x4 미로에서 왼손 법칙 주행 시뮬레이션을 돌려 볼 수 있다. 흰 폼보드 2층 판 위에 STM32 보드와 LCD, 주황색 도화지 껍데기, 초음파 센서 3개가 보인다. 재료 목록과 조립 순서가 옆 패널에 있다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#14171c;--panel:#1d2128;--line:#2f3540;--tx:#eef1f5;--mut:#a3acb9;--or:#ff7a2e;--tl:#3fd8c2}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:15px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow:hidden}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 360px;height:100%}
+#stage{position:relative}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+header{position:absolute;left:18px;top:14px;pointer-events:none}
+h1{margin:0;font-size:30px;line-height:1.05;font-weight:900}
+h1 b{color:var(--or)}
+header p{margin:6px 0 0;color:var(--mut);font-size:14px}
+nav{position:absolute;left:18px;bottom:18px;display:flex;gap:6px;flex-wrap:wrap}
+nav button,.btn{font:inherit;font-size:14px;cursor:pointer;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--tx)}
+nav button.on{background:var(--or);border-color:var(--or);color:#1a0f06;font-weight:700}
+button:focus-visible{outline:2px solid var(--tl);outline-offset:2px}
+#hud{position:absolute;right:18px;top:16px;background:rgba(20,23,28,.85);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:13px;display:none;min-width:190px}
+#hud b{color:var(--or)}
+.bar{height:6px;background:#2a2f38;border-radius:3px;margin:2px 0 6px}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--tl)}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:18px 20px 30px}
+aside h2{font-size:17px;margin:18px 0 8px;color:var(--or)}
+aside h2:first-child{margin-top:0}
+aside p,aside li{color:#d4d9e1;font-size:14px}
+ol,ul{padding-left:20px;margin:0}
+li{margin:4px 0}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td{padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+td:last-child{text-align:right;color:var(--mut);white-space:nowrap}
+#pins td:last-child{white-space:normal}
+.big{display:flex;gap:10px;margin:6px 0 4px}
+.big div{flex:1;background:#262b33;border-radius:10px;padding:8px 10px}
+.big b{display:block;font-size:22px;color:var(--tx)}
+.big span{font-size:12.5px;color:var(--mut)}
+.note{font-size:13px;color:var(--mut)}
+label.ck{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer;font-size:14px}
+label.ck input{accent-color:var(--or);width:18px;height:18px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:62vh auto;overflow:auto;height:auto}html,body{overflow:auto}h1{font-size:24px}aside{border-left:0;border-top:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="app">
+<div id="stage">
+<canvas id="cv"></canvas>
+<header><h1>미로 로봇 <b>MZ-S</b></h1><p>다이소 폼보드 2층 상자차 · 2륜 + 볼캐스터 · 실측 반영 설계</p></header>
+<div id="hud"></div>
+<nav>
+<button data-v="build" class="on">조립 모습</button>
+<button data-v="parts">분해도</button>
+<button data-v="maze">미로 주행</button>
+</nav>
+</div>
+<aside>
+<h2>한눈에</h2>
+<div class="big"><div><b>155</b><span>길이 mm</span></div><div><b>135</b><span>폭 mm</span></div><div><b>110</b><span>높이 mm</span></div></div>
+<p class="note">판 2장을 기둥 4개로 띄우고 도화지 띠를 감는 구조예요. 바퀴와 모터는 실측값, 나머지 부품은 데이터시트 치수로 배치했고 A4 설계도 PDF와 같은 좌표를 써요.</p>
+<label class="ck"><input type="checkbox" id="shell" checked> 도화지 껍데기 보기</label>
+<label class="ck"><input type="checkbox" id="beam" checked> 초음파 빔 보기</label>
+
+<h2>다이소 장보기 (약 8천~1만 원)</h2>
+<table id="buy"></table>
+<p class="note">가격은 예상치예요. 매장마다 다르니 영수증 기준으로 고쳐 주세요. 모터, 바퀴, 볼캐스터, 센서, 보드는 이미 있는 걸 써요.</p>
+
+<h2>조립 순서 (약 2시간)</h2>
+<ol id="steps"></ol>
+
+<h2>배선 (엔코더 CH-N20-3 기준, 제안)</h2>
+<table id="pins"></table>
+<p class="note">엔코더 VCC는 3.3V에 꽂으면 C1·C2 신호가 3.3V로 나와 STM32에 바로 물려도 안전해요. 초음파 ECHO 핀(PA10, PB4, PB5)은 5V를 견디는 핀이라 바로 연결해도 되고, 1kΩ+2kΩ 분압을 넣으면 더 안전해요. LCD는 I2C 보드가 붙어 있어 선 4개면 돼요. 글자가 안 보이면 I2C 보드의 파란 가변저항을 돌려 대비를 맞춰요. 이 표는 CubeMX 프로젝트(project.ioc)에 설정한 핀과 같아요.</p>
+<h2>치수 (가정값)</h2>
+<table id="dims"></table>
+
+<h2>미로 판</h2>
+<p>보내 주신 대회 영상처럼 검은 바닥에 흰 벽, 벽 윗면엔 빨간 테이프를 붙여요. 칸 250 mm, 벽은 폼보드를 높이 70 mm 띠로 잘라 세워요. 바닥은 검은 우드락이나 검은 하드보드지면 충분해요. 4×4면 1 m 정사각형이라 교실 바닥에 펼치기 좋아요. 벽은 마스킹테이프로 붙이면 미로 모양을 바로 바꿀 수 있어요.</p>
+<p class="note">'미로 주행' 탭은 초음파 3개로 왼손 법칙을 쓰는 예시예요. 막다른 길에서 돌아 나오는 장면도 들어 있어요.</p>
+</aside>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+{
+const $=s=>document.querySelector(s);
+const buy=[["폼보드 5T (A3 이상)","2장 · 차 1 + 여분"],["폼보드 5T 큰 것 (미로 벽)","5~6장"],["도화지 / 색지 (주황)","1장"],["나무젓가락","1봉"],["글루건 + 심","1세트"],["케이블타이 (소형)","1봉"],["벨크로(찍찍이) 테이프","1개"],["양면테이프","1개"],["마스킹테이프 (미로 벽)","1개"],["커터칼 + 쇠자","있으면 생략"]];
+$('#buy').innerHTML=buy.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+const steps=["설계도 4쪽을 100%로 인쇄해 폼보드에 대고 ① 1층 판(100×130), ② 2층 판(100×155)을 잘라요. '1층 뒤끝' 선을 맞춰 겹친 뒤 기둥 구멍 4개와 전선 구멍 4개를 뚫어요.","1층 판 아랫면에 N20 모터 2개를 케이블타이로 묶어요(기어박스가 판 가장자리에서 2 mm 안쪽). 앞쪽에 캐스터 받침 C1+C2와 볼캐스터를 글루건으로 붙이고, 바닥에 놓아 수평을 봐요.","1층 윗면 뒤에 L298N, 바퀴 축 위에 18650 홀더를 벨크로로 붙여요.","HC-SR04 3개를 핀이 위로 오게 거꾸로 세워 앞·왼·오른 가장자리에 받침 S1~S3와 함께 글루건. 눈 끝이 판 가장자리보다 0.6 mm 나오게.","나무젓가락을 42 mm로 4개 잘라 두 판을 관통시키고 글루건. 2층 앞에 브레드보드(뒷면 스티커), 가운데 받침 N1~N4 위에 Nucleo(USB가 왼쪽), 뒤에 LCD 세움판을 세우고 LCD를 붙여요.","배선표대로 연결하고(전선은 2층 판 옆 구멍으로), 도화지 띠 2장(설계도 5~6쪽)을 감아요."];
+$('#steps').innerHTML=steps.map(s=>`<li>${s}</li>`).join('');
+const pins=[["엔코더 M1 / M2","L298N OUT1·2 (왼), OUT3·4 (오)"],["엔코더 VCC / GND","3.3V / GND"],["왼 엔코더 C1 / C2","PA8 / PA9 (TIM1 엔코더 모드)"],["오 엔코더 C1 / C2","PB6 / PB7 (TIM4 엔코더 모드)"],["L298N ENA / ENB","PB0 / PB1 (TIM3 PWM 20kHz, 점퍼 빼기)"],["L298N IN1~IN4","PB12 ~ PB15"],["초음파 TRIG 앞·좌·우","PC0 / PC1 / PC2"],["초음파 ECHO 앞·좌·우","PA10 / PB4 / PB5 (EXTI 양쪽 엣지 + TIM5 1µs)"],["초음파 VCC / GND","5V / GND (브레드보드 레일)"],["LCD (I2C 보드)","SDA PB9 / SCL PB8 (I2C1), VCC 5V, GND"],["시작 버튼","PC13 (보드 파란 버튼, EXTI)"],["UART 로그","PA2 / PA3 (USART2, USB로 PC)"],["제어 주기","TIM2 1ms 인터럽트"],["배터리 18650×2","L298N 12V 단자 → 5V 출력을 Nucleo E5V"]];
+$('#pins').innerHTML=pins.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+const dims=[["전체","155 L × 135 W × 110 H mm"],["1층 판 / 2층 판","100×130 / 100×155 (뒤 20, 앞 5 더 김)"],["판 사이 간격","32 mm (기둥 42 mm)"],["바퀴 / 축","Ø45×17 (실측), 뒤에서 60, 높이 22.5"],["모터","N20 30+축 10, 기어박스 12×10 (실측)"],["트랙","118 mm"],["캐스터","뒤에서 115, 높이 17.5 가정 + 받침 10"],["HC-SR04 눈","높이 42.5, 간격 26"],["Nucleo / 브레드보드","2층 x 9~79 / 80~134.5"],["제자리 회전 원","Ø189 (칸 250 안)"]];
+$('#dims').innerHTML=dims.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+
+// ---------- three ----------
+const cv=$('#cv'),stage=$('#stage');
+const R=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
+R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=1.05;
+const S=new THREE.Scene();S.background=new THREE.Color(0x14171c);
+S.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),0.04).texture;
+const cam=new THREE.PerspectiveCamera(35,1,1,20000);
+const ctl=new OrbitControls(cam,cv);ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*.49;
+const sun=new THREE.DirectionalLight(0xffffff,1.6);sun.position.set(300,600,250);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-700,right:700,top:700,bottom:-700,near:10,far:2000});S.add(sun,sun.target);
+S.add(new THREE.HemisphereLight(0xdfe8ff,0x2a2520,.5));
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),new THREE.MeshStandardMaterial({color:0x2a2e35,roughness:.95}));
+ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;S.add(ground);
+const grid=new THREE.GridHelper(4000,160,0x3a404a,0x30353e);grid.position.y=.2;S.add(grid);
+
+const M=(c,o={})=>new THREE.MeshStandardMaterial({color:c,roughness:.6,metalness:0,...o});
+const mFoam=M(0xf3f1ea,{roughness:.9}),mWood=M(0xc99a5b,{roughness:.8}),mBlack=M(0x1c1d20,{roughness:.7}),mTire=M(0x18191b,{roughness:.95}),
+mRim=M(0xd6d8da,{roughness:.5}),mGold=M(0xc9a24a,{metalness:.8,roughness:.35}),mSteel=M(0xb9bec6,{metalness:.9,roughness:.25}),
+mRed=M(0xc8262b),mBluePCB=M(0x1f5fbf),mGreenPCB=M(0x1f7a4a),mNuc=M(0xf4f4f2,{roughness:.5}),mCard=M(0xff7a2e,{roughness:.85,side:THREE.DoubleSide}),
+mWin=M(0x1e2a36,{roughness:.3,side:THREE.DoubleSide}),mHead=M(0xfff2b0,{emissive:0xffe08a,emissiveIntensity:.6,side:THREE.DoubleSide}),
+mTail=M(0xd8222a,{emissive:0xa0141a,emissiveIntensity:.5,side:THREE.DoubleSide}),mBatt=M(0x2a9d8f),mTerm=M(0x2b6fd6),mShim=M(0x9fc5ff,{roughness:.9});
+// 좌표: x 앞, y 위, z 오른쪽 (도면의 y(왼쪽+) → z = -y)
+function box(w,h,d,m,x,y,z,parent){const g=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);g.position.set(x,y,z);g.castShadow=g.receiveShadow=true;parent.add(g);return g}
+function cyl(r,h,m,x,y,z,axis,parent,seg=32){const g=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,seg),m);if(axis==='z')g.rotation.x=Math.PI/2;if(axis==='x')g.rotation.z=Math.PI/2;g.position.set(x,y,z);g.castShadow=g.receiveShadow=true;parent.add(g);return g}
+
+const L=130,W=100,T=5,AX=60,AZ=22.5,WR=22.5,D1=27.5,GAP=32,D2=D1+T+GAP,EYEZ=D1+T+10;
+const robot=new THREE.Group();S.add(robot);
+const G={};['lower','upper','posts','drive','caster','sens','shell','elec'].forEach(k=>{G[k]=new THREE.Group();robot.add(G[k])});
+const inner=new THREE.Group();robot.add(inner); // robot origin at axle centre on ground for driving
+// decks
+// ---------- robot from parts.json (make_blueprint.py 와 같은 좌표) ----------
+const LAYOUT={"params":{"T":5.0,"L1":130.0,"W":100.0,"U0":-20.0,"U1":135.0,"AXLE_X":60.0,"WHEEL_R":22.5,"WHEEL_W":17.0,"D1":27.5,"D2":64.5,"GAP":32.0,"EYE_Z":42.5,"EYE":13.0,"SENS_SIDE_X":107.0,"BAND_H":42.0,"SLOTS":[[14,72],[84,128]],"LCD_X":-9.0},"parts":[{"name":"1층 판","x":[0,130.0],"y":[-50.0,50.0],"z":[27.5,32.5],"col":"foam","kind":"box","group":"lower"},{"name":"2층 판","x":[-20.0,135.0],"y":[-50.0,50.0],"z":[64.5,69.5],"col":"foam","kind":"box","group":"upper"},{"name":"기둥","x":[5.0,11.0],"y":[41.0,47.0],"z":[27.5,69.5],"col":"wood","kind":"cylz","group":"posts"},{"name":"기둥","x":[5.0,11.0],"y":[-47.0,-41.0],"z":[27.5,69.5],"col":"wood","kind":"cylz","group":"posts"},{"name":"기둥","x":[75.0,81.0],"y":[41.0,47.0],"z":[27.5,69.5],"col":"wood","kind":"cylz","group":"posts"},{"name":"기둥","x":[75.0,81.0],"y":[-47.0,-41.0],"z":[27.5,69.5],"col":"wood","kind":"cylz","group":"posts"},{"name":"기어박스","x":[54.0,66.0],"y":[38.0,48.0],"z":[17.5,27.5],"col":"gold","kind":"box","group":"drive"},{"name":"모터","x":[54.0,66.0],"y":[23.0,38.0],"z":[17.5,27.5],"col":"steel","kind":"box","group":"drive"},{"name":"엔코더 CH-N20-3","x":[53.0,67.0],"y":[18.0,23.0],"z":[15.5,27.5],"col":"pcbg","kind":"box","group":"drive"},{"name":"축","x":[58.5,61.5],"y":[48.0,58.0],"z":[21.0,24.0],"col":"steel","kind":"cyly","group":"drive"},{"name":"바퀴 Ø45","x":[37.5,82.5],"y":[50.5,67.5],"z":[0,45.0],"col":"tire","kind":"wheel","group":"drive"},{"name":"기어박스","x":[54.0,66.0],"y":[-48.0,-38.0],"z":[17.5,27.5],"col":"gold","kind":"box","group":"drive"},{"name":"모터","x":[54.0,66.0],"y":[-38.0,-23.0],"z":[17.5,27.5],"col":"steel","kind":"box","group":"drive"},{"name":"엔코더 CH-N20-3","x":[53.0,67.0],"y":[-23.0,-18.0],"z":[15.5,27.5],"col":"pcbg","kind":"box","group":"drive"},{"name":"축","x":[58.5,61.5],"y":[-58.0,-48.0],"z":[21.0,24.0],"col":"steel","kind":"cyly","group":"drive"},{"name":"바퀴 Ø45","x":[37.5,82.5],"y":[-67.5,-50.5],"z":[0,45.0],"col":"tire","kind":"wheel","group":"drive"},{"name":"캐스터 받침 C1+C2","x":[100.0,130.0],"y":[-11,11],"z":[17.5,27.5],"col":"shim","kind":"box","group":"caster"},{"name":"볼캐스터","x":[106.0,124.0],"y":[-9,9],"z":[12.7,17.5],"col":"steel","kind":"cylz","group":"caster"},{"name":"볼","x":[108.65,121.35],"y":[-6.35,6.35],"z":[0,12.7],"col":"steel","kind":"ball","group":"caster"},{"name":"L298N (HW-095)","x":[1,44],"y":[-21.5,21.5],"z":[32.5,34.1],"col":"red","kind":"box","group":"elec"},{"name":"방열판","x":[3,18],"y":[-11.5,11.5],"z":[34.1,58.5],"col":"black","kind":"box","group":"elec"},{"name":"단자","x":[30,40],"y":[13,21],"z":[34.1,43.5],"col":"blue","kind":"box","group":"elec"},{"name":"단자","x":[30,40],"y":[-21,-13],"z":[34.1,43.5],"col":"blue","kind":"box","group":"elec"},{"name":"단자","x":[1,9],"y":[-6,6],"z":[34.1,43.5],"col":"blue","kind":"box","group":"elec"},{"name":"18650×2 홀더","x":[45,86],"y":[-38.5,38.5],"z":[32.5,52.5],"col":"black","kind":"box","group":"elec"},{"name":"18650","x":[49,82],"y":[-18.5,-0.5],"z":[35.5,53.5],"col":"batt","kind":"cylx_y","group":"elec"},{"name":"18650","x":[49,82],"y":[0.5,18.5],"z":[35.5,53.5],"col":"batt","kind":"cylx_y","group":"elec"},{"name":"HC-SR04 앞","x":[117.0,118.6],"y":[-22.5,22.5],"z":[32.5,52.5],"col":"bluepcb","kind":"box","group":"sens"},{"name":"송수신기","x":[118.6,130.6],"y":[-21.0,-5.0],"z":[34.5,50.5],"col":"steel","kind":"cylx","group":"sens"},{"name":"송수신기","x":[118.6,130.6],"y":[5.0,21.0],"z":[34.5,50.5],"col":"steel","kind":"cylx","group":"sens"},{"name":"받침 S1","x":[112.0,117.0],"y":[-10,10],"z":[32.5,52.5],"col":"foam","kind":"box","group":"sens"},{"name":"핀(위)","x":[114.5,117.0],"y":[-5,5],"z":[52.5,58.5],"col":"black","kind":"box","group":"sens"},{"name":"HC-SR04 왼","x":[84.5,129.5],"y":[37.0,38.6],"z":[32.5,52.5],"col":"bluepcb","kind":"box","group":"sens"},{"name":"송수신기","x":[86.0,102.0],"y":[38.6,50.6],"z":[34.5,50.5],"col":"steel","kind":"cyly","group":"sens"},{"name":"송수신기","x":[112.0,128.0],"y":[38.6,50.6],"z":[34.5,50.5],"col":"steel","kind":"cyly","group":"sens"},{"name":"받침 S2/S3","x":[97.0,117.0],"y":[32.0,37.0],"z":[32.5,52.5],"col":"foam","kind":"box","group":"sens"},{"name":"핀(위)","x":[102.0,112.0],"y":[34.5,37.0],"z":[52.5,58.5],"col":"black","kind":"box","group":"sens"},{"name":"HC-SR04 오른","x":[84.5,129.5],"y":[-38.6,-37.0],"z":[32.5,52.5],"col":"bluepcb","kind":"box","group":"sens"},{"name":"송수신기","x":[86.0,102.0],"y":[-50.6,-38.6],"z":[34.5,50.5],"col":"steel","kind":"cyly","group":"sens"},{"name":"송수신기","x":[112.0,128.0],"y":[-50.6,-38.6],"z":[34.5,50.5],"col":"steel","kind":"cyly","group":"sens"},{"name":"받침 S2/S3","x":[97.0,117.0],"y":[-37.0,-32.0],"z":[32.5,52.5],"col":"foam","kind":"box","group":"sens"},{"name":"핀(위)","x":[102.0,112.0],"y":[-37.0,-34.5],"z":[52.5,58.5],"col":"black","kind":"box","group":"sens"},{"name":"LCD 세움판","x":[-9.0,-4.0],"y":[-42,42],"z":[69.5,109.5],"col":"foam","kind":"box","group":"upper","hole":[-23,23,77.5,101.5]},{"name":"세움판 삼각 받침","x":[-4.0,8.0],"y":[30,35],"z":[69.5,81.5],"col":"foam","kind":"tri","group":"upper"},{"name":"세움판 삼각 받침","x":[-4.0,8.0],"y":[-35,-30],"z":[69.5,81.5],"col":"foam","kind":"tri","group":"upper"},{"name":"LCD 1602 기판","x":[-10.6,-9.0],"y":[-40,40],"z":[71.5,107.5],"col":"pcbg","kind":"box","group":"upper"},{"name":"LCD 화면틀","x":[-17.6,-10.6],"y":[-35.5,35.5],"z":[77.5,101.5],"col":"black","kind":"box","group":"upper","screen":true},{"name":"I2C 보드","x":[-9.0,3.0],"y":[-21,21],"z":[79.5,99.5],"col":"black","kind":"box","group":"upper"},{"name":"Nucleo 받침 N","x":[25,35],"y":[-30,30],"z":[69.5,79.5],"col":"shim","kind":"box","group":"upper"},{"name":"Nucleo 받침 N","x":[55,65],"y":[-30,30],"z":[69.5,79.5],"col":"shim","kind":"box","group":"upper"},{"name":"STM32 Nucleo-64","x":[9.0,79.0],"y":[-41.25,41.25],"z":[79.5,81.1],"col":"nucleo","kind":"box","group":"upper"},{"name":"헤더","x":[15.0,17.5],"y":[-30,25],"z":[81.1,89.5],"col":"black","kind":"box","group":"upper"},{"name":"헤더","x":[70.5,73.0],"y":[-30,25],"z":[81.1,89.5],"col":"black","kind":"box","group":"upper"},{"name":"USB (ST-LINK)","x":[40,48],"y":[36,44],"z":[81.1,85.1],"col":"steel","kind":"box","group":"upper"},{"name":"MCU","x":[38,48],"y":[-12,-2],"z":[81.1,82.5],"col":"black","kind":"box","group":"upper"},{"name":"하프 브레드보드","x":[80.0,134.5],"y":[-41.25,41.25],"z":[69.5,78.0],"col":"bb","kind":"box","group":"upper"}]};//PARTS
+const edge=(mesh,c=0xb9b5aa)=>{const e=new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:c}));mesh.add(e)};
+function canvasTex(w,h,draw){const cv=document.createElement('canvas');cv.width=w;cv.height=h;draw(cv.getContext('2d'),w,h);const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t}
+const bbTex=canvasTex(512,340,(g,w,h)=>{g.fillStyle='#f7f7f5';g.fillRect(0,0,w,h);g.fillStyle='#d23';g.fillRect(0,14,w,3);g.fillRect(0,h-17,w,3);g.fillStyle='#24c';g.fillRect(0,34,w,3);g.fillRect(0,h-37,w,3);
+  g.fillStyle='#555';for(let i=0;i<30;i++)for(let j=0;j<10;j++){g.fillRect(14+i*16.5,62+j*22+(j>4?18:0),5,5)}for(let i=0;i<25;i++){g.fillRect(30+i*18,20,4,4);g.fillRect(30+i*18,26,4,4);g.fillRect(30+i*18,h-26,4,4);g.fillRect(30+i*18,h-32,4,4)}});
+const nucTex=canvasTex(512,420,(g,w,h)=>{g.fillStyle='#f4f4f2';g.fillRect(0,0,w,h);g.strokeStyle='#bbb';g.lineWidth=3;g.beginPath();g.moveTo(0,300);g.lineTo(w,300);g.stroke();g.fillStyle='#1f3a8a';g.font='bold 34px sans-serif';g.fillText('STM32 Nucleo-64',120,170);g.font='24px sans-serif';g.fillStyle='#555';g.fillText('MB1136',200,210);g.fillStyle='#03234b';g.beginPath();g.arc(420,330,18,0,7);g.fill()});
+const MAT={foam:mFoam,wood:mWood,gold:mGold,steel:mSteel,pcbg:mGreenPCB,tire:mTire,shim:mShim,red:mRed,black:mBlack,blue:mTerm,batt:mBatt,bluepcb:mBluePCB,
+  nucleo:M(0xffffff,{map:nucTex,roughness:.5}),bb:M(0xffffff,{map:bbTex,roughness:.7})};
+const tc=document.createElement('canvas');tc.width=512;tc.height=160;const tx=tc.getContext('2d');
+const lcdTex=new THREE.CanvasTexture(tc);lcdTex.colorSpace=THREE.SRGBColorSpace;
+function lcd(a,b){tx.fillStyle='#3d7cff';tx.fillRect(0,0,512,160);tx.fillStyle='#eaf2ff';tx.font='bold 54px monospace';tx.fillText(a.padEnd(16).slice(0,16),12,66);tx.fillText(b.padEnd(16).slice(0,16),12,138);lcdTex.needsUpdate=true}
+lcd('MZ-S  READY','L-HAND  S:0');
+// 도면 좌표 (x 앞, y 왼쪽, z 위) → three (x, y=z, z=-y)
+for(const p of LAYOUT.parts){
+  const [x0,x1]=p.x,[y0,y1]=p.y,[z0,z1]=p.z,cx=(x0+x1)/2,cy=(y0+y1)/2,cz=(z0+z1)/2,dx=x1-x0,dy=y1-y0,dz=z1-z0;
+  const par=G[p.group]||G.lower,m=MAT[p.col]||mFoam;let mesh;
+  if(p.kind==='wheel'){const g=new THREE.Group();g.position.set(cx,cz,-cy);
+    const tire=new THREE.Mesh(new THREE.CylinderGeometry(dx/2,dx/2,dy,40),mTire);tire.rotation.x=Math.PI/2;g.add(tire);
+    for(let k=0;k<22;k++){const a=k/22*Math.PI*2,lug=new THREE.Mesh(new THREE.BoxGeometry(3,2.2,dy*.9),mTire);lug.position.set(Math.cos(a)*(dx/2+.6),Math.sin(a)*(dx/2+.6),0);lug.rotation.z=a;g.add(lug)}
+    const rim=new THREE.Mesh(new THREE.CylinderGeometry(15,15,dy+.6,32),M(0xd6d8da,{roughness:.5}));rim.rotation.x=Math.PI/2;g.add(rim);
+    g.traverse(o=>{o.castShadow=true});par.add(g);continue}
+  if(p.kind==='ball'){mesh=new THREE.Mesh(new THREE.SphereGeometry(dx/2,24,16),m);mesh.position.set(cx,cz,-cy)}
+  else if(p.kind==='cylz'){mesh=new THREE.Mesh(new THREE.CylinderGeometry(dx/2,dx/2,dz,20),m);mesh.position.set(cx,cz,-cy)}
+  else if(p.kind==='cylx'){mesh=new THREE.Mesh(new THREE.CylinderGeometry(dy/2,dy/2,dx,24),m);mesh.rotation.z=Math.PI/2;mesh.position.set(cx,cz,-cy)}
+  else if(p.kind==='cyly'){mesh=new THREE.Mesh(new THREE.CylinderGeometry(dx/2,dx/2,dy,24),m);mesh.rotation.x=Math.PI/2;mesh.position.set(cx,cz,-cy)}
+  else if(p.kind==='cylx_y'){mesh=new THREE.Mesh(new THREE.CylinderGeometry(dy/2,dy/2,dx,24),m);mesh.rotation.z=Math.PI/2;mesh.position.set(cx,cz,-cy)}
+  else if(p.kind==='tri'){const sh=new THREE.Shape();sh.moveTo(0,0);sh.lineTo(dx,0);sh.lineTo(0,dz);sh.lineTo(0,0);
+    mesh=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:dy,bevelEnabled:false}),m);mesh.position.set(x0,z0,-y1)}
+  else if(p.hole){const [h0,h1,v0,v1]=p.hole;const sh=new THREE.Shape();sh.moveTo(-dy/2,0);sh.lineTo(dy/2,0);sh.lineTo(dy/2,dz);sh.lineTo(-dy/2,dz);sh.lineTo(-dy/2,0);
+    const hp=new THREE.Path();hp.moveTo(h0,v0-z0);hp.lineTo(h0,v1-z0);hp.lineTo(h1,v1-z0);hp.lineTo(h1,v0-z0);hp.lineTo(h0,v0-z0);sh.holes.push(hp);
+    mesh=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:dx,bevelEnabled:false}),m);mesh.rotation.y=Math.PI/2;mesh.position.set(x0,z0,-cy);
+    // extrude local z → world +x after rotation (local x → world -z = +y)  
+    edge(mesh)}
+  else{mesh=new THREE.Mesh(new THREE.BoxGeometry(dx,dz,dy),m);mesh.position.set(cx,cz,-cy);
+    if(p.col==='nucleo'||p.col==='bb'){mesh.material=[mFoam,mFoam,m,mFoam,mFoam,mFoam].map((q,i)=>i===2?m:M(p.col==='bb'?0xf2f2f2:0xf4f4f2));}
+    if(p.name.endsWith('층 판'))edge(mesh)}
+  mesh.castShadow=mesh.receiveShadow=true;par.add(mesh);
+  if(p.screen){const s=new THREE.Mesh(new THREE.PlaneGeometry(64,20),new THREE.MeshBasicMaterial({map:lcdTex}));s.rotation.y=-Math.PI/2;s.position.set(x0-.3,cz,-cy);par.add(s)}
+}
+// 2층 판 전선 구멍 (검은 띠로 표시)
+for(const [a,b] of LAYOUT.params.SLOTS)for(const s of [1,-1])box(b-a,T+.3,5,mBlack,(a+b)/2,D2+T/2,-s*44.5,G.upper);
+// wires
+const wire=(pts,c)=>{const cu=new THREE.CatmullRomCurve3(pts.map(([x,y,z])=>new THREE.Vector3(x,z,-y)));const m=new THREE.Mesh(new THREE.TubeGeometry(cu,40,.9,6),M(c,{roughness:.5}));G.elec.add(m)};
+wire([[36,18,44],[42,40,58],[40,44.5,67],[48,30,82],[56,22,90]],0xff4040);
+wire([[36,-18,44],[44,-40,58],[42,-44.5,67],[52,-30,82],[62,-24,90]],0xffd23f);
+wire([[114,0,58],[104,30,62],[100,44.5,67],[108,32,80],[115,20,79]],0x3fd8c2);
+wire([[107,-38,58],[100,-44,62],[96,-44.5,67],[104,-34,80],[112,-22,79]],0x9b6bff);
+// ---------- shell (도화지 띠) ----------
+const BH=T+GAP+T;
+function face(len,feat,place){ // shape in (s,v): s along face 0..len, v up 0..BH (v=0 at z=D1)
+  const sh=new THREE.Shape();const N=60;sh.moveTo(0,0);
+  for(let i=1;i<=N;i++){const s=len*i/N;let v=0;if(feat.arch){const x=feat.arch(s),dx=x-AX,r=WR+4.5;if(Math.abs(dx)<r)v=Math.max(0,AZ+Math.sqrt(r*r-dx*dx)-D1)}sh.lineTo(s,v)}
+  sh.lineTo(len,BH);sh.lineTo(0,BH);sh.lineTo(0,0);
+  (feat.eyes||[]).forEach(s=>{const h=new THREE.Path();h.absarc(s,EYEZ-D1,8.5,0,Math.PI*2,true);sh.holes.push(h)});
+  const g=new THREE.Group();const m=new THREE.Mesh(new THREE.ShapeGeometry(sh,24),mCard);m.castShadow=true;g.add(m);
+  (feat.lamps||[]).forEach(s=>{const c=new THREE.Mesh(new THREE.CircleGeometry(5,24),mHead);c.position.set(s,BH-12,.4);g.add(c)});
+  (feat.tails||[]).forEach(s=>{const c=new THREE.Mesh(new THREE.PlaneGeometry(14,8),mTail);c.position.set(s,BH-12,.4);g.add(c)});
+  (feat.win||[]).forEach(([a,b])=>{const w=new THREE.Shape();w.moveTo(a,BH-16);w.lineTo(b,BH-16);w.lineTo(b-4,BH-8);w.lineTo(a+4,BH-8);const c=new THREE.Mesh(new THREE.ShapeGeometry(w),mWin);c.position.z=.4;g.add(c)});
+  place(g);G.shell.add(g);return g}
+const o=.4;
+// right side (z=+W/2): viewer outside sees s going forward (x)
+face(L,{arch:s=>s,eyes:[107-13,107+13],win:[[8,55]]},g=>{g.position.set(0,D1,W/2+o)});
+// left side (z=-W/2): outside view s going rearward
+face(L,{arch:s=>L-s,eyes:[L-107-13,L-107+13],win:[[L-55,L-8]]},g=>{g.rotation.y=Math.PI;g.position.set(L,D1,-W/2-o)});
+// front (x=L): outside view s goes toward -z? viewer at +x looking -x: right is +z... we want left(-z) to right
+face(W,{eyes:[50-13,50+13],lamps:[12,W-12]},g=>{g.rotation.y=Math.PI/2;g.position.set(L+o,D1,W/2)});
+face(W,{tails:[12,W-12]},g=>{g.rotation.y=-Math.PI/2;g.position.set(-o,D1,-W/2)});
+
+// centre robot on axle for driving
+robot.children.forEach(c=>{if(c!==inner)c.position.x-=AX});
+robot.traverse(o=>{if(o.isMesh){o.castShadow=true}});
+
+// beams
+const beams=new THREE.Group();robot.add(beams);
+const beamM=c=>new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.28,depthWrite:false});
+function beam(){const g=new THREE.Mesh(new THREE.ConeGeometry(1,1,24,1,true),beamM(0x3fd8c2));beams.add(g);return g}
+const B=[beam(),beam(),beam()]; // front,left,right
+const BO=[[L-AX+1,0,1,0],[107-AX,-(W/2+3),0,-1],[107-AX,W/2+3,0,1]];
+function setBeam(i,d){const g=B[i],[x,z,dx,dz]=BO[i];const len=Math.max(5,d);g.scale.set(len*Math.tan(.13),len,len*Math.tan(.13));
+  g.position.set(x+dx*len/2,EYEZ,z+dz*len/2);g.rotation.set(0,0,0);if(dx)g.rotation.z=Math.PI/2;else g.rotation.x=dz>0?-Math.PI/2:Math.PI/2;
+  g.material.color.set(d<120?0xff5a3a:0x3fd8c2)}
+[0,1,2].forEach(i=>setBeam(i,250));
+
+// exploded offsets
+const EX={upper:[0,70,0],posts:[0,35,0],drive:[0,-30,0],caster:[0,-35,0],sens:[0,10,0],shell:[0,0,0],elec:[0,22,0],lower:[0,0,0]};
+const shellOut=[[0,0,60],[0,0,-60],[60,0,0],[-60,0,0]];
+let ex=0,exT=0;
+function applyEx(){for(const k in EX){const [a,b,c]=EX[k];G[k].position.set(a*ex,b*ex,c*ex)}
+  G.shell.children.forEach((g,i)=>{if(!g.userData.p)g.userData.p=g.position.clone();const s=shellOut[i];g.position.set(g.userData.p.x+s[0]*ex,g.userData.p.y+40*ex,g.userData.p.z+s[2]*ex)})}
+
+// ---------- maze ----------
+const CS=250,NC=4,WH=70,WT=5;
+const Hw=new Set(['1,1','2,1','2,2','1,3','3,2']),Vw=new Set(['1,0','2,1','3,0','1,2','2,3','3,3']);
+const wall=(c,r,d)=>d===0?(r===NC-1||Hw.has(`${c},${r+1}`)):d===2?(r===0||Hw.has(`${c},${r}`)):d===3?(c===0||Vw.has(`${c},${r}`)):(c===NC-1||Vw.has(`${c+1},${r}`));
+const maze=new THREE.Group();S.add(maze);
+const mWall=M(0xf6f4ee,{roughness:.9}),mFloor=M(0x161618,{roughness:.9}),mTop=M(0xe0262e,{roughness:.6});
+const fl=new THREE.Mesh(new THREE.BoxGeometry(NC*CS+40,2,NC*CS+40),mFloor);fl.position.set(NC*CS/2,1,-NC*CS/2);fl.receiveShadow=true;maze.add(fl);
+// maze coords: col → x, row → -z (row up = north = -z)
+const wallSeg=(x1,z1,x2,z2)=>{const w=Math.abs(x2-x1)+WT,d=Math.abs(z2-z1)+WT;box(w,WH,d,mWall,(x1+x2)/2,WH/2+2,(z1+z2)/2,maze);box(w+.4,3,d+.4,mTop,(x1+x2)/2,WH+3.6,(z1+z2)/2,maze)};
+wallSeg(0,0,NC*CS,0);wallSeg(0,-NC*CS,NC*CS,-NC*CS);wallSeg(0,0,0,-NC*CS);wallSeg(NC*CS,0,NC*CS,-NC*CS);
+Hw.forEach(k=>{const [c,r]=k.split(',').map(Number);wallSeg(c*CS,-r*CS,(c+1)*CS,-r*CS)});
+Vw.forEach(k=>{const [c,r]=k.split(',').map(Number);wallSeg(c*CS,-r*CS,c*CS,-(r+1)*CS)});
+const mark=(c,r,col)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(CS-40,CS-40),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.35}));m.rotation.x=-Math.PI/2;m.position.set(c*CS+CS/2,2.3,-(r*CS+CS/2));maze.add(m)};
+mark(0,0,0x2fbf71);mark(2,3,0xff5a3a);
+// left-hand plan
+const DX=[0,1,0,-1],DR=[1,0,-1,0];
+const plan=[];{let c=0,r=0,d=0;for(let i=0;i<60&&!(c===2&&r===3);i++){let t;for(t of [-1,0,1,2]){if(!wall(c,r,(d+t+4)%4))break}
+  if(t)plan.push({k:'turn',from:d,to:d+t});d=(d+t+4)%4;plan.push({k:'go',c,r,d});c+=DX[d];r+=DR[d]}}
+const cellPos=(c,r)=>new THREE.Vector3(c*CS+CS/2,0,-(r*CS+CS/2));
+const yawOf=d=>-d*Math.PI/2+Math.PI/2; // d=0 north(-z): robot +x → -z needs yaw +90°
+function dist(c,r,d){let n=0;while(!wall(c,r,d)&&n<4){c+=DX[d];r+=DR[d];n++}return n*CS+CS/2-WT/2}
+
+// ---------- views ----------
+let view='build',pi=0,pt=0,simC=0,simR=0,simD=0;
+const hud=$('#hud');
+function setView(v){view=v;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  maze.visible=v==='maze';hud.style.display=v==='maze'?'block':'none';
+  exT=v==='parts'?1:0;
+  if(v==='maze'){pi=0;pt=0;cam.position.set(1400,1300,600);ctl.target.set(500,0,-500)}
+  else{robot.position.set(0,0,0);robot.rotation.set(0,0,0);cam.position.set(v==='parts'?420:360,v==='parts'?300:230,v==='parts'?420:360);ctl.target.set(0,55,0);lcd('MZ-S  READY','L-HAND  S:0');[0,1,2].forEach(i=>setBeam(i,140))}
+  if(location.hash.slice(1)!==v)history.replaceState(null,'','#'+v)}
+document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.v)));
+$('#shell').addEventListener('change',e=>G.shell.visible=e.target.checked);
+$('#beam').addEventListener('change',e=>beams.visible=e.target.checked);
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(['build','parts','maze'].includes(h)&&h!==view)setView(h)});
+
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+new ResizeObserver(resize).observe(stage);resize();
+
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let last=performance.now(),steps0=0;
+const names=['북','동','남','서'];
+function simStep(dt){
+  if(pi>=plan.length){pt+=dt;if(pt>2.5){pi=0;pt=0;steps0=0}else{lcd('GOAL!  (2,3)',`STEPS:${steps0}`);return}}
+  const p=plan[pi];const dur=p.k==='go'?1.1:.7;pt+=dt;const u=Math.min(1,pt/dur),e=u*u*(3-2*u);
+  if(p.k==='turn'){const a=yawOf(p.from),b=yawOf(p.to);robot.rotation.y=a+(b-a)*e;    const q=plan[pi+1];robot.position.copy(cellPos(q.c,q.r));}
+  else{const a=cellPos(p.c,p.r),b=cellPos(p.c+DX[p.d],p.r+DR[p.d]);robot.position.lerpVectors(a,b,e);robot.rotation.y=yawOf(p.d);
+    const f=dist(p.c,p.r,p.d)-CS*e,l=dist(p.c,p.r,(p.d+3)%4),r=dist(p.c,p.r,(p.d+1)%4);
+    setBeam(0,Math.max(20,f-(L-AX)));setBeam(1,Math.max(20,l-W/2));setBeam(2,Math.max(20,r-W/2));
+    const cm=x=>Math.round(Math.max(2,x/10));
+    hud.innerHTML=`<b>왼손 법칙 주행</b><br>칸 (${p.c},${p.r}) → ${names[p.d]}쪽<br>앞 ${cm(f-(L-AX))} cm<div class="bar"><i style="width:${Math.min(100,f/8)}%"></i></div>왼쪽 ${l>CS?'열림':cm(l-W/2)+' cm'}<div class="bar"><i style="width:${Math.min(100,l/8)}%"></i></div>오른쪽 ${r>CS?'열림':cm(r-W/2)+' cm'}<div class="bar"><i style="width:${Math.min(100,r/8)}%"></i></div><span class="note">규칙: 왼쪽 열림 → 좌회전, 앞 열림 → 직진, 아니면 우회전/유턴</span>`;
+    lcd(`L${String(cm(l-W/2)).padStart(3)} F${String(cm(f-(L-AX))).padStart(3)} R${String(cm(r-W/2)).padStart(3)}`,`CELL ${p.c},${p.r}  S:${steps0}`)}
+  if(u>=1){pi++;pt=0;if(p.k==='go')steps0++}
+}
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+  ex+=(exT-ex)*Math.min(1,dt*5);applyEx();
+  if(view==='maze'&&!reduce)simStep(dt);
+  if(view!=='maze'&&!reduce)robot.rotation.y+=dt*.12;
+  ctl.update();R.render(S,cam);requestAnimationFrame(loop)}
+setView(['build','parts','maze'].includes(location.hash.slice(1))?location.hash.slice(1):'build');
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
